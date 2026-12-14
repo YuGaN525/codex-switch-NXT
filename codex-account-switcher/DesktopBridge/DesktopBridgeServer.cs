@@ -28,6 +28,8 @@ public sealed partial class DesktopBridgeServer
         "startProfileSwitch",
         "getSwitchStatus",
         "getLimits",
+        "getWorkspaceLimits",
+        "queryWorkspaceTemporarily",
         "refreshLimits",
         "createBackup",
         "getBackups",
@@ -141,7 +143,8 @@ public sealed partial class DesktopBridgeServer
     internal async Task<DesktopBridgeResponse> HandleCommandAsync(DesktopBridgeRequest request,
         CancellationToken cancellationToken, Func<bool>? authorize = null)
     {
-        if (!AllowedCommands.Contains(request.Command))
+        if (!AllowedCommands.Contains(request.Command) ||
+            authorize is not null && request.Command is "getWorkspaceLimits" or "queryWorkspaceTemporarily")
         {
             return DesktopBridgeResponse.Failure(request.Id, "Unsupported desktop command.");
         }
@@ -372,6 +375,9 @@ public sealed partial class DesktopBridgeServer
             "prepareLogin" => await switcher.PrepareCleanLoginAsync(cancellationToken),
             "switchProfile" => await switcher.SwitchToAsync(RequiredString(payload, "name"), cancellationToken, report),
             "getLimits" => CreateCachedLimits(layout, switcher),
+            "getWorkspaceLimits" => await ReadWorkspaceLimitsAsync(layout, switcher, RequiredString(payload, "name"), cancellationToken),
+            "queryWorkspaceTemporarily" => await TemporaryWorkspaceLookupAsync(layout, switcher,
+                RequiredString(payload, "name"), RequiredString(payload, "ticket"), RequiredBoolean(payload, "confirmed"), cancellationToken),
             "refreshLimits" => await RefreshCachedLimitsAsync(layout, switcher, cancellationToken),
             "updateProfile" => switcher.UpdateProfile(RequiredString(payload, "name"),
                 RequiredString(payload, "displayName"), OptionalString(payload, "icon")),

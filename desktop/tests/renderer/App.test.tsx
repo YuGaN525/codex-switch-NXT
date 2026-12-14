@@ -58,6 +58,103 @@ const subscribed = { name: active.name, displayName: active.displayName, success
   canJoinRotation: true, fiveHour: null, weekly: null, fetchedAt: null, error: null }
 
 describe('App', () => {
+  it('opens workspace quotas on demand, refreshes the selected profile only and leaves the card unchanged', async () => {
+    let reads = 0
+    const limits = [{ ...subscribed, weekly: { percentLeft: 65, resetAt: null } }]
+    const { invoke } = setup(command => {
+      if (command === 'getLimits') return limits
+      if (command === 'getWorkspaceLimits') {
+        ++reads
+        const base = { status: 'ok', planName: 'Business', resetCredits: null, personal: false, selected: false }
+        return { fetchedAt: '2026-12-14T10:00:00Z', incomplete: true, workspaces: [
+          { ...base, name: null, selected: true, personal: true, planName: 'Plus',
+            fiveHour: { percentLeft: 18, resetAt: '2026-12-14T11:00:00Z' } },
+          { ...base, name: 'Product team', weekly: { percentLeft: reads === 1 ? 0 : 95, resetAt: null } },
+          { ...base, name: 'Data lab', status: 'signIn' }
+        ] }
+      }
+    }, { ...bootstrap, profiles: [active], limits, settings: { language: 'en', theme: 'light' } })
+    await clickNav('Codex limits')
+    expect(reads).toBe(0)
+    selectTab('View all workspaces for Fixture')
+    const dialog = within(await screen.findByRole('dialog', { name: 'Workspace usage' }))
+    expect(await dialog.findByText('Product team')).toBeVisible()
+    expect(dialog.getByText('Personal workspace')).toBeVisible()
+    expect(dialog.getByText('Selected')).toBeVisible()
+    expect(dialog.getByText(/Sign in again/)).toBeVisible()
+    expect(dialog.getByText(/Some workspace details/)).toBeVisible()
+    expect(dialog.getAllByRole('progressbar').map(bar => bar.getAttribute('aria-valuenow'))).toEqual(['18', '0'])
+    fireEvent.click(dialog.getByRole('button', { name: 'Refresh' }))
+    expect(await dialog.findByText('95%')).toBeVisible()
+    expect(reads).toBe(2)
+    expect(invoke).toHaveBeenCalledWith('getWorkspaceLimits', { name: 'existing' })
+    expect(invoke.mock.calls.some(([command]) => ['refreshLimits', 'setQuotaRotation', 'switchProfile'].includes(command))).toBe(false)
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '65')
+  })
+
+  it('requires confirmation per temporary check, updates just that card and warns on uncertain restoration', async () => {
+    const limits = [subscribed]
+    const base = { planName: 'Business', resetCredits: null, personal: false, selected: false }
+    let confirmed = 0
+    const { invoke } = setup(command => {
+      if (command === 'getLimits') return limits
+      if (command === 'getWorkspaceLimits') return { fetchedAt: '2026-12-14T10:00:00Z', workspaces: [
+        { ...base, selected: true, status: 'ok', name: 'Home', weekly: { percentLeft: 83, resetAt: null } },
+        { ...base, status: 'mismatch', name: 'West', lookupTicket: 'one' },
+        { ...base, status: 'mismatch', name: 'East', lookupTicket: 'two' }
+      ] }
+      if (command === 'queryWorkspaceTemporarily') {
+        if (++confirmed === 2) throw new Error('service detail')
+        return { ...base, name: 'West', status: 'ok', weekly: { percentLeft: 41, resetAt: null } }
+      }
+    }, { ...bootstrap, profiles: [active], limits, settings: { language: 'zh', theme: 'dark' } })
+    await clickNav('Codex 限额')
+    selectTab('查看 Fixture 的全部工作区')
+    const dialog = within(await screen.findByRole('dialog', { name: '工作区额度' }))
+    const buttons = () => dialog.getAllByRole('button', { name: '临时切换查询' })
+    expect(await dialog.findByText('West')).toBeVisible()
+    fireEvent.click(buttons()[0])
+    expect(dialog.getByText(/可能需要在 Codex 中手动切回/)).toBeVisible()
+    fireEvent.click(dialog.getByRole('button', { name: '取消' }))
+    expect(confirmed).toBe(0)
+    fireEvent.click(buttons()[0])
+    fireEvent.click(dialog.getByRole('button', { name: '确认切换并查询' }))
+    expect(await dialog.findByText('41%')).toBeVisible()
+    expect(dialog.getByText('83%')).toBeVisible()
+    expect(invoke).toHaveBeenCalledWith('queryWorkspaceTemporarily', { name: 'existing', ticket: 'one', confirmed: true })
+    fireEvent.click(buttons()[0])
+    fireEvent.click(dialog.getByRole('button', { name: '确认切换并查询' }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('无法确认原工作区已恢复')
+    expect(buttons()[0]).toBeDisabled()
+    expect(dialog.getByRole('button', { name: '刷新' })).toBeDisabled()
+    expect(confirmed).toBe(2)
+  })
+
+  it('shows an isolated workspace lookup error and allows retry in Chinese', async () => {
+    let first = true
+    const limits = [subscribed]
+    setup(command => {
+      if (command === 'getLimits') return limits
+      if (command === 'getWorkspaceLimits') {
+        if (first) { first = false; throw new Error('private service text') }
+        return { fetchedAt: '2026-12-14T10:00:00Z', incomplete: false,
+          workspaces: [{ name: '分析组', status: 'ok', planName: 'Business', resetCredits: null,
+            selected: true, monthly: { percentLeft: 72, resetAt: null } }] }
+      }
+    }, { ...bootstrap, profiles: [active], limits, settings: { language: 'zh', theme: 'dark' } })
+    await clickNav('Codex 限额')
+    selectTab('查看 Fixture 的全部工作区')
+    const dialog = within(await screen.findByRole('dialog', { name: '工作区额度' }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('暂时无法读取数据')
+    expect(screen.queryByText(/private service text/)).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: '刷新' }))
+    expect(await dialog.findByText('分析组')).toBeVisible()
+    expect(dialog.getByText('每月')).toBeVisible()
+    expect(dialog.getByText('72%')).toBeVisible()
+  })
+
   it('submits all seven subscribed profiles in selection order, even with identical labels and plans', async () => {
     const profiles = Array.from({ length: 7 }, (_, i) =>
       ({ ...active, name: 'member-' + i, displayName: 'Workspace', active: i === 0 }))

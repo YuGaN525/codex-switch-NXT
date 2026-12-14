@@ -1,13 +1,13 @@
 import { Clock3 } from 'lucide-react'
-import type { LimitWindow, ProfileLimits } from '../../shared/contracts'
+import type { LimitWindow, QuotaWindows } from '../../shared/contracts'
 import { formatDateTime, localeByLanguage, type Language, type Translator } from './locales/i18n'
 
-export const exhausted = (usage?: ProfileLimits) => usage?.fiveHour?.percentLeft === 0 || usage?.weekly?.percentLeft === 0 || usage?.monthly?.percentLeft === 0
+export const exhausted = (usage?: QuotaWindows) => usage?.fiveHour?.percentLeft === 0 || usage?.weekly?.percentLeft === 0 || usage?.monthly?.percentLeft === 0
 export const limitBand = (remaining: number) => remaining >= 40 ? 'green' : remaining >= 10 ? 'yellow' : 'red'
 
 type Appearance = { t: Translator; language: Language; compact?: boolean }
 
-export function UsageMeters({ usage, ...appearance }: Appearance & { usage: ProfileLimits }) {
+export function UsageMeters({ usage, ...appearance }: Appearance & { usage: QuotaWindows }) {
   return <div className="limit-card__windows">
     {usage.fiveHour && <LimitMeter title={appearance.t('limits.fiveHour')} window={usage.fiveHour} {...appearance} />}
     {usage.monthly && <LimitMeter title={appearance.t('limits.monthly')} window={usage.monthly} {...appearance} />}

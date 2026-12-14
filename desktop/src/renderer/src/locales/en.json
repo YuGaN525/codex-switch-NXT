@@ -121,6 +121,31 @@
     "expiryUnknown": "Expiry unavailable",
     "datesUnknown": "Grant and expiry dates are unavailable."
   },
+  "workspaces": {
+    "open": "View all workspaces",
+    "openFor": "View all workspaces for {{name}}",
+    "title": "Workspace usage",
+    "personal": "Personal workspace",
+    "unnamed": "Workspace {{number}}",
+    "selected": "Selected",
+    "summary": "{{count}} workspaces · Updated {{date}}",
+    "loading": "Loading workspaces and remaining quota…",
+    "signIn": "Sign in again or sign in to this workspace separately to view usage.",
+    "inactive": "This workspace is deactivated.",
+    "limited": "Too many requests. Refresh later.",
+    "unavailable": "Data is temporarily unavailable. Try refreshing later.",
+    "separate": "Sign in to this workspace in its separate environment.",
+    "mismatch": "Usage could not be matched to this workspace. Save a separate NXT profile for the same user signed in to this workspace, then refresh.",
+    "changed": "The profile or sign-in changed. Reopen the workspace list.",
+    "incomplete": "Some workspace details were incomplete. Only identified workspaces are shown.",
+    "scoped": "This session cannot read this quota directly. Check via a temporary switch or save a separate sign-in for this workspace and refresh.",
+    "temporary": "Check via temporary switch",
+    "warning": "This changes the workspace selected on the server and attempts to switch back after the check. Keep NXT open and avoid refreshing your sign-in or switching workspaces. A network interruption may require you to switch back manually in Codex.",
+    "confirm": "Switch and check",
+    "switching": "Checking usage and restoring the original workspace. Keep NXT open…",
+    "restoreFailed": "Restoration could not be confirmed. Check the selected workspace in Codex and switch back manually if needed.",
+    "note": "Opening and refreshing are read-only. Temporary switches require separate confirmation. The rotation pool stays unchanged."
+  },
   "limits": {
     "eyebrow": "Codex data",
     "title": "Codex limits",
@@ -580,8 +605,8 @@
     "snooze": "Snooze",
     "welcome": "Welcome to codex-switch-NXT",
     "changes": "New in codex-switch-NXT {{version}}",
-    "intro": "Save multiple subscribed accounts in one workspace. Rotation distinguishes workspace members and skips copies of the same sign-in.",
-    "highlights": "Save multiple subscribed accounts in one workspace. Rotation distinguishes workspace members and skips copies of the same sign-in."
+    "intro": "Select “View all workspaces” on the usage page to compare plans, remaining quotas and reset times across personal and team workspaces.",
+    "highlights": "Select “View all workspaces” on the usage page to compare plans, remaining quotas and reset times across personal and team workspaces."
   },
   "backendTransport": {
     "disposed": "Desktop backend is disposed.",
@@ -733,7 +758,7 @@
     "welcome": "Welcome to codex-switch-NXT",
     "upgrade": "Update codex-switch-NXT",
     "about": "Quit Svichka from the tray first. Both apps share local profiles. Use a separate installation folder.",
-    "changes": "Save multiple subscribed accounts in one workspace. Rotation distinguishes workspace members and skips copies of the same sign-in.",
+    "changes": "Select “View all workspaces” on the usage page to compare plans, remaining quotas and reset times across personal and team workspaces.",
     "shortcuts": "Choose shortcuts",
     "desktop": "On the desktop",
     "startMenu": "In the Start menu",

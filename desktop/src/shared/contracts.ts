@@ -15,6 +15,8 @@ export const backendCommands = [
   'getSwitchStatus',
   'getRuntime',
   'getLimits',
+  'getWorkspaceLimits',
+  'queryWorkspaceTemporarily',
   'refreshLimits',
   'getResetAnnouncements',
   'archiveResetAnnouncement',
@@ -68,17 +70,36 @@ export interface LimitWindow {
   resetAt: string | null
 }
 
-export interface ProfileLimits {
+export interface QuotaWindows {
+  fiveHour: LimitWindow | null
+  weekly: LimitWindow | null
+  monthly?: LimitWindow | null
+  hasUnrecognizedWindows?: boolean
+}
+
+export interface WorkspaceQuota extends QuotaWindows {
+  name: string | null
+  selected: boolean
+  personal: boolean
+  planName: string | null
+  status: 'ok' | 'signIn' | 'inactive' | 'unavailable' | 'limited' | 'separate' | 'mismatch'
+  resetCredits: number | null
+  lookupTicket?: string | null
+}
+
+export interface WorkspaceReport {
+  workspaces: WorkspaceQuota[]
+  incomplete: boolean
+  fetchedAt: string
+}
+
+export interface ProfileLimits extends QuotaWindows {
   name: string
   displayName: string
   success: boolean
   planName?: string | null
   canJoinRotation?: boolean
   banked?: { availableCount: number; credits: { grantedAt: string | null; expiresAt: string | null }[] | null } | null
-  fiveHour: LimitWindow | null
-  monthly?: LimitWindow | null
-  hasUnrecognizedWindows?: boolean
-  weekly: LimitWindow | null
   fetchedAt: string | null
   error: string | null
 }

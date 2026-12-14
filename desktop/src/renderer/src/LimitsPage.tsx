@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { CircleGauge, Clock3, RefreshCw, TriangleAlert } from 'lucide-react'
+import { Building2, ChevronRight, CircleGauge, Clock3, RefreshCw, TriangleAlert } from 'lucide-react'
 import type { ProfileLimits, ProfileSummary } from '../../shared/contracts'
 import { formatDateTime, type Language, type Translator } from './locales/i18n'
 import { ProfileIcon } from './ProfilesPage'
 import { ResetCards } from './ResetCards'
 import './limits.css'
 import { exhausted, UsageMeters } from './UsageMeters'
+import { WorkspaceLimits } from './WorkspaceLimits'
 import { ErrorMessage, PageHeader, Pending, type Actions } from './ui'
 
 export function LimitsPage({ profiles, limits, query, t, language, actions, onArchived }: {
@@ -16,6 +17,7 @@ export function LimitsPage({ profiles, limits, query, t, language, actions, onAr
   const [tab, setTab] = useState<'limits' | 'resets'>('limits')
   const [history, setHistory] = useState(false)
   const [target, setTarget] = useState<string | null>(null)
+  const [workspaceProfile, setWorkspaceProfile] = useState<string | null>(null)
   useEffect(() => {
     const open = (event: Event) => {
       const id: unknown = (event as CustomEvent).detail
@@ -25,6 +27,7 @@ export function LimitsPage({ profiles, limits, query, t, language, actions, onAr
     return () => window.removeEventListener('svichka:open-reset', open)
   }, [])
   const byName = new Map(profiles.map(profile => [profile.name, profile]))
+  const selected = workspaceProfile === null ? undefined : byName.get(workspaceProfile)
 
   async function refresh() {
     if (await actions.run('refreshLimits')) await query.reload()
@@ -76,8 +79,15 @@ export function LimitsPage({ profiles, limits, query, t, language, actions, onAr
           </p>)}
           {item.banked.availableCount > 0 && !item.banked.credits?.length && <p>{t('resets.datesUnknown')}</p>}
         </div>}
+        {profile && <button type="button" className="workspace-limits-link" aria-haspopup="dialog"
+          aria-label={t('workspaces.openFor', { name: profile.displayName })} disabled={actions.busy}
+          onClick={() => setWorkspaceProfile(profile.name)}>
+          <Building2 size={15} />{t('workspaces.open')}<ChevronRight size={15} />
+        </button>}
       </article>
     })}</div>}
+    {selected && <WorkspaceLimits key={selected.name} profile={selected} language={language} t={t}
+      onClose={() => setWorkspaceProfile(null)} />}
     </>}
   </section>
 }

@@ -1,10 +1,10 @@
 # codex-switch-NXT
 
-Windows 上的 Codex 多账号管理工具。查看各账号的剩余额度，手动切换登录，或设置最低剩余额度，自动切换到轮换池中高于最低值的下一个账号。
+Windows 上的 Codex 多账号管理工具。可按账号查看各工作区的剩余额度，手动切换登录，或设置最低剩余额度，自动切换到轮换池中高于最低值的下一个账号。
 
 **Windows 10 / 11** · **中文 / English / Русский** · [MIT 许可证](LICENSE) · [问题反馈](https://github.com/YuGaN525/codex-switch-NXT/issues)
 
-**[下载 Windows x64 安装包 · v4.1.4](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.4/codex-switch-NXT-4.1.4-x64-Setup.exe)** · [校验文件](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.4/SHA256SUMS.txt) · [版本记录](https://github.com/YuGaN525/codex-switch-NXT/releases)
+**[下载 Windows x64 安装包 · v4.1.5](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.5/codex-switch-NXT-4.1.5-x64-Setup.exe)** · [校验文件](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.5/SHA256SUMS.txt) · [版本记录](https://github.com/YuGaN525/codex-switch-NXT/releases)
 
 ## 安装
 
@@ -12,7 +12,7 @@ Windows 上的 Codex 多账号管理工具。查看各账号的剩余额度，�
 2. 下载上面的安装程序和校验文件。此版本未使用 Windows Authenticode 签名。可以在下载目录运行以下命令，对照 `SHA256SUMS.txt` 检查文件完整性。
 
    ```powershell
-   Get-FileHash .\codex-switch-NXT-4.1.4-x64-Setup.exe -Algorithm SHA256
+   Get-FileHash .\codex-switch-NXT-4.1.5-x64-Setup.exe -Algorithm SHA256
    ```
 
 3. 运行安装程序，保留默认的独立安装目录。安装完成后从开始菜单打开 **codex-switch-NXT**。已包含运行环境，无需单独安装 .NET 或 Node.js。
@@ -20,6 +20,18 @@ Windows 上的 Codex 多账号管理工具。查看各账号的剩余额度，�
 NXT 拥有独立的安装目录、卸载标识和开机启动设置。内置更新和在线目录轮询已暂停，后续版本请从本仓库的 Releases 获取。
 
 > NXT 基于 [korsun009/app-svichka](https://github.com/korsun009/app-svichka) 的 Svichka 4.1.0，保留原作者 Korsun 的版权声明与提交历史。上游安装包不含 NXT 改动。项目由社区维护，与 OpenAI 无隶属关系。
+
+## 查看同一账号下的工作区额度
+
+1. 打开 **Codex 限额**，在目标账号卡片上点击 **查看全部工作区**。
+2. 在弹窗内查看该登录可见的个人和团队工作区。该账号当前选择的工作区排在首位。每张卡片显示名称、套餐、服务返回的 5 小时、每周或每月剩余额度、重置时间和可用的重置次数。
+3. 点击弹窗内的 **刷新** 重新查询这个账号。如果某个工作区已停用、需要单独登录、遇到限流或无法确认返回的额度归属，卡片会提示原因，其他工作区仍可查看。
+
+打开和刷新均为只读操作，不会切换工作区。查询不会重启 Codex、写入常规额度缓存或触发轮换。弹窗关闭后不保留本次额度结果。
+
+某些登录只能读取当前工作区。遇到这种情况，可以将同一用户在其他工作区的登录另存为 NXT 配置，再刷新弹窗。NXT 会同时核对用户和工作区，避免把其他成员的额度或当前工作区的读数填到别的卡片。
+
+如果卡片提供 **临时切换查询**，也可点击并确认，只查询这一项。此操作会临时更改服务端选中的工作区，完成后尝试切回原工作区，不会改写本地登录文件。期间请勿退出 NXT、刷新登录或切换工作区。若网络中断或无法确认切回成功，请在 Codex 中检查并手动切回。该功能只对服务明确允许本次会话访问的工作区开放，不适用于已停用或要求独立登录的工作区。
 
 ## 开启或关闭轮换
 
@@ -83,6 +95,8 @@ pnpm --dir desktop exec electron-vite build
 
 ## 代码导览
 
+- [工作区发现与额度读取](codex-account-switcher/Core/WorkspaceUsage.cs) · [工作区详情界面](desktop/src/renderer/src/WorkspaceLimits.tsx)
+
 - [额度判断和轮换顺序](codex-account-switcher/Core/QuotaRotation.cs)
 - [后台刷新](codex-account-switcher/Core/UsageRefreshWorker.cs)
 - [切换、备份与回滚](codex-account-switcher/Core/AccountSwitcherService.cs)
@@ -91,6 +105,8 @@ pnpm --dir desktop exec electron-vite build
 - [贡献指南](CONTRIBUTING.md) · [上游 README 快照](README.upstream.md) · [上游中文说明](docs/zh/README.md)
 
 ## English
+
+In **Codex limits**, choose **View all workspaces** on a profile card to compare the available personal and team quotas, plans and reset times. The dialog refreshes only that profile, leaves the current workspace and rotation settings unchanged and identifies workspaces that require a separate sign-in.
 
 Download the [Windows x64 installer and SHA-256 checksum](https://github.com/YuGaN525/codex-switch-NXT/releases/latest). This build is unsigned. Exit Svichka from the tray before starting NXT. They use separate install folders but share account data.
 
