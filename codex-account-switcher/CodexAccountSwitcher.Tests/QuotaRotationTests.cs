@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CodexAccountSwitcher.Core;
 using CodexAccountSwitcher.DesktopBridge;
 
@@ -419,6 +420,141 @@ public sealed class QuotaRotationTests
         }
     }
 
+    [Theory]
+    [InlineData("resume")]
+    [InlineData("closed")]
+    [InlineData("idle")]
+    [InlineData("alreadyStarted")]
+    [InlineData("completed")]
+    [InlineData("paused")]
+    [InlineData("approval")]
+    [InlineData("unknown")]
+    [InlineData("changed")]
+    [InlineData("changedLogin")]
+    [InlineData("declined")]
+    [InlineData("lostReceipt")]
+    [InlineData("off")]
+    [InlineData("noTarget")]
+    public async Task RotationRecoveryUsesOnlyConfirmedLiveTurns(string scenario)
+    {
+        var root = Directory.CreateTempSubdirectory("nxt-resume-");
+        try
+        {
+            var layout = CodexHomeLayout.FromHome(Path.Combine(root.FullName, ".codex"));
+            Directory.CreateDirectory(layout.ProfilesDirectory);
+            using (var index = new Microsoft.Data.Sqlite.SqliteConnection("Pooling=False;Data Source=" +
+                Path.Combine(layout.CodexHome, "state_5.sqlite")))
+            {
+                index.Open();
+                using var cmd = index.CreateCommand();
+                cmd.CommandText = "CREATE TABLE threads(id,archived,updated_at); INSERT INTO threads VALUES('job',0,1)";
+                cmd.ExecuteNonQuery();
+            }
+            var database = new SqliteAppDatabase(Path.Combine(root.FullName, "fixture.db"));
+            database.SetSelectedCodexHome(layout.CodexHome);
+            database.SetSetting("language", "zh");
+            var files = new RealFileSystem();
+            var processes = new Processes { Running = scenario != "closed", Refuse = scenario == "declined" };
+            var client = new RotationClient(scenario, processes, layout);
+            var chats = new ChatSessionService(layout, client, database: database);
+            var service = new AccountSwitcherService(layout, files, processes, database, chatSessions: chats);
+            var store = new ProfileCredentialStore(layout, files);
+            var source = service.AddProfile("A").Name;
+            var target = service.AddProfile("B").Name;
+            byte[] Login(string id) => JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                tokens = new { account_id = id, access_token = "fixture-only-" + id }
+            });
+            store.Write(source, Login("alpha"));
+            store.Write(target, Login("beta"));
+            File.WriteAllBytes(layout.AuthJsonPath, Login("alpha"));
+            File.WriteAllText(layout.ActiveProfilePath, JsonSerializer.Serialize(new ActiveProfileState(source, Now)));
+            var handler = new UsageHandler { Left = 1, TargetLeft = scenario == "noTarget" ? 1 : 2 };
+            using var http = new HttpClient(handler);
+            await UsageRefreshWorker.RefreshAsync(database, layout, service, files, http, default);
+            var server = new DesktopBridgeServer(database, files, processes, () => new HttpClient(handler, false));
+            var payload = JsonSerializer.SerializeToElement(new { names = new[] { source, target }, minimumPercent = 1,
+                continueInterrupted = scenario != "off" });
+            var request = new DesktopBridgeRequest("rotation", "setQuotaRotation", payload);
+            Assert.False((await server.HandleCommandAsync(request, default, () => true)).Ok);
+            var saved = await server.HandleCommandAsync(request, default);
+            Assert.True(saved.Ok, saved.Error);
+            var settings = await server.HandleLineAsync("""{"id":"s","command":"getSettings"}""", default);
+            Assert.Equal(scenario != "off", JsonSerializer.SerializeToElement(settings.Data)
+                .GetProperty("rotationContinueInterrupted").GetBoolean());
+            Assert.False(JsonSerializer.SerializeToElement(settings.Data).GetProperty("continueActiveChats").GetBoolean());
+            var rotation = new QuotaRotation();
+            await UsageRefreshWorker.RefreshAsync(database, layout, service, files, http, default, rotation, true);
+            var switched = scenario is "resume" or "closed" or "idle" or "alreadyStarted" or "completed"
+                or "changedLogin" or "lostReceipt";
+            Assert.Equal(switched ? target : source, service.ReadActiveProfile());
+            Assert.Equal(scenario is "resume" or "lostReceipt" ? 1 : 0, client.Sends);
+            Assert.Equal(scenario == "declined" ? 1 : switched && scenario != "closed" ? 2 : 0, processes.Commands);
+            var logs = database.ListLogs();
+            Assert.Contains(logs, l => l.Event == "rotation.check" && l.Result == "success");
+            if (switched) Assert.Contains(logs, l => l.Event == "rotation.switch" && l.Result == "success");
+            if (scenario == "noTarget") Assert.Contains(logs, l => l.Event == "rotation.noTarget");
+            if (scenario is "off" or "approval" or "unknown") Assert.Contains(logs, l => l.Event == "rotation.deferred");
+            if (scenario is "resume" or "alreadyStarted")
+                Assert.Contains(logs, l => l.Event == "rotation.continue" && l.Result == "success");
+            if (scenario is "lostReceipt" or "changedLogin")
+                Assert.Contains(logs, l => l.Event == "rotation.continue" && l.Result == "partial");
+            if (scenario is "closed" or "idle" or "paused") Assert.Equal(0, client.Sends);
+            if (scenario is "resume" or "lostReceipt")
+            {
+                var snapshot = chats.ReadSnapshot()!;
+                Assert.Single(snapshot.Chats);
+                await chats.ContinueAsync(snapshot, default);
+                Assert.Equal(1, client.Sends);
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            root.Delete(true);
+        }
+    }
+
+    private sealed class RotationClient(string scenario, Processes processes, CodexHomeLayout layout) : ICodexAppToolsClient
+    {
+        private int _scans;
+        public int Sends;
+        public Task<JsonObject> CallAsync(string caller, string tool, JsonObject args, CancellationToken token)
+        {
+            Assert.Equal("job", caller);
+            var launched = processes.Commands >= 2;
+            if (tool == "list_threads")
+            {
+                _scans++;
+                var status = scenario switch { "idle" => "idle", "unknown" => "unknown", _ => "active" };
+                return Task.FromResult(JsonSerializer.SerializeToNode(new { threads = new[] {
+                    new { id = "job", hostId = "local", kind = "codex", status },
+                    new { id = "old-pause", hostId = "local", kind = "codex", status = "notLoaded" }
+                } })!.AsObject());
+            }
+            if (tool == "read_thread")
+            {
+                if (launched && scenario == "changedLogin") File.WriteAllText(layout.AuthJsonPath, "{}");
+                var id = scenario == "changed" && _scans == 2 || scenario == "alreadyStarted" && launched ? "new" : "old";
+                var type = launched && scenario != "alreadyStarted" ? "idle" : "active";
+                var status = type == "active" ? (scenario == "paused" ? "interrupted" : "inProgress") :
+                    scenario == "completed" ? "completed" : "interrupted";
+                return Task.FromResult(JsonSerializer.SerializeToNode(new {
+                    thread = new { id = caller, status = new { type,
+                        activeFlags = scenario == "approval" ? new[] { "waitingOnApproval" } : Array.Empty<string>() } },
+                    turns = new[] { new { id, status } }
+                })!.AsObject());
+            }
+            Assert.Equal("send_message_to_thread", tool);
+            Assert.True(launched);
+            Assert.Equal("job", args["threadId"]!.ToString());
+            Assert.Contains("账号已自动轮换", args["prompt"]!.ToString());
+            Sends++;
+            if (scenario == "lostReceipt") throw new IOException("fixture");
+            return Task.FromResult(new JsonObject { ["threadId"] = caller });
+        }
+    }
+
     private sealed class RotationChats : IChatSessionService
     {
         public bool Idle;
@@ -439,6 +575,7 @@ public sealed class QuotaRotationTests
         public bool Refuse, FailLaunchOnce;
         public int Generation = 1;
         public int Commands;
+        public string? GetInstalledDesktopVersion() => "26.1000.1.0";
         public CodexDesktopInstance? FindRotationDesktop() => Running ? new(Generation, Now.UtcDateTime) : null;
         public Task<bool> TryCloseForRotationAsync(CodexDesktopInstance desktop, TimeSpan timeout, CancellationToken token)
         {

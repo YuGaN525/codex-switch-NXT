@@ -173,6 +173,28 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: 'Disable rotation' })).toBeEnabled()
   })
 
+  it('opts into rotation recovery separately and saves without changing the threshold or pool', async () => {
+    const limits = [subscribed]
+    const { invoke } = setup(command => command === 'getLimits' ? limits : undefined, {
+      ...bootstrap, profiles: [active], limits, settings: { language: 'en', theme: 'light',
+        rotationProfiles: ['existing'], rotationMinimumPercent: 1, continueActiveChats: false }
+    })
+    await clickNav('Settings')
+    selectTab('Chats')
+    const recovery = () => screen.getByRole('switch', { name: 'Resume interrupted chats after rotation' })
+    expect(recovery()).not.toBeChecked()
+    fireEvent.click(recovery())
+    expect(invoke.mock.calls.some(([cmd]) => cmd === 'setContinueActiveChats' || cmd === 'setQuotaRotation')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Save and enable rotation' }))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('setQuotaRotation',
+      { names: ['existing'], minimumPercent: 1, continueInterrupted: true }))
+    await waitFor(() => expect(recovery()).toBeEnabled())
+    expect(recovery()).toBeChecked()
+    fireEvent.click(recovery())
+    fireEvent.click(screen.getByRole('button', { name: 'Save and enable rotation' }))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('setQuotaRotation', { names: ['existing'], minimumPercent: 1 }))
+  })
+
   it('allows a single confirmed subscription with expired credentials and no usage', async () => {
     const limits = [{ ...subscribed, success: false, error: 'offline' },
       { ...subscribed, name: 'free', planName: 'Free', canJoinRotation: false },
@@ -267,7 +289,8 @@ describe('App', () => {
     selectTab('Чаты')
 
     const realtime = screen.getByRole('switch', { name: 'Следить за чатами в фоне' })
-    const continuation = screen.getByRole('switch', { name: /продолжать/i })
+    const continuation = screen.getByRole('switch', { name: 'Продолжать активные чаты после переключения' })
+    expect(screen.getByRole('switch', { name: 'Продолжать прерванные чаты после смены' })).not.toBeChecked()
     expect(realtime).toBeChecked()
     expect(continuation).not.toBeChecked()
     fireEvent.click(realtime)
@@ -672,7 +695,7 @@ describe('App', () => {
     await clickNav('Настройки')
     selectTab('Чаты')
     expect(screen.queryByText(/Состояния чатов перед переключением/)).toBeNull()
-    expect(screen.getByRole('switch', { name: /продолжать/i })).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Продолжать активные чаты после переключения' })).toBeInTheDocument()
   })
 
   it('revokes a control key only after confirmation and reloads the API status', async () => {

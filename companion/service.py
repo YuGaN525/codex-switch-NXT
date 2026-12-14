@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 
-VERSION = "4.1.5"
+VERSION = "4.1.6"
 ROOT = Path(__file__).parent
 ACTIONS = {action["id"]: action for action in json.loads((ROOT / "catalog.json").read_text())}
 GROUPS = {action["group"] for action in ACTIONS.values()}

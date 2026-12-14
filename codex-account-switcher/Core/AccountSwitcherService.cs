@@ -137,13 +137,40 @@ public sealed partial class AccountSwitcherService
 
     internal bool IsCodexRunning() => _processService.FindRunningCodexProcesses().Count != 0;
 
-    internal async Task<CodexDesktopInstance?> IdleDesktopForRotationAsync(CancellationToken token)
+    internal async Task<RotationPlan?> PrepareRotationAsync(RotationPlan plan, bool allowActive, CancellationToken token)
     {
         if (_chatSessions is null || _processService is not IRotationProcessService processes ||
             processes.FindRotationDesktop() is not { } desktop) return null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(8));
-        return await _chatSessions.IsIdleForRotationAsync(timeout.Token) ? desktop : null;
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            if (!allowActive)
+                return await _chatSessions.IsIdleForRotationAsync(timeout.Token) ? plan with { Desktop = desktop } : null;
+            var snapshot = await _chatSessions.ReadRotationSnapshotAsync(timeout.Token);
+            if (snapshot == null || snapshot.Chats.Any(c => !ChatSessionService.IsContinuationCandidate(c)) ||
+                processes.FindRotationDesktop() != desktop) return null;
+            return plan with { Desktop = desktop, Interrupted = snapshot };
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is IOException or JsonException or
+            OperationCanceledException or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            return null;
+        }
+    }
+
+    private bool RotationTargetUnchanged(RotationPlan plan, byte[] originalTarget)
+    {
+        if (ReadActiveProfile() != plan.Target || HasPendingProfileLogin()) return false;
+        var live = ReadOptionalFile(_layout.AuthJsonPath);
+        if (live == null) return false;
+        try
+        {
+            if (CryptographicOperations.FixedTimeEquals(live, originalTarget)) return true;
+            var binding = CodexUsageService.WorkspaceBinding(originalTarget);
+            return binding.Subject is not null && binding == CodexUsageService.WorkspaceBinding(live);
+        }
+        finally { CryptographicOperations.ZeroMemory(live); }
     }
 
     private bool RotationStillValid(RotationPlan plan)
@@ -221,7 +248,7 @@ public sealed partial class AccountSwitcherService
             var observationDatabase = _profileStore as SqliteAppDatabase;
             observationDatabase?.SetSetting(PendingChatObservation.OwnerKey, observationOwner);
             ChatSessionSnapshot? chatSnapshot = null;
-            var continueChats = rotation is null && _continueChats();
+            var continueChats = rotation is null ? _continueChats() : rotation.Interrupted is { Chats.Length: > 0 };
             var realtimeChats = rotation is null && _realtimeChats();
             var chatNotice = "";
             string? chatWarning = null;
@@ -266,6 +293,21 @@ public sealed partial class AccountSwitcherService
                     await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
                 else if (rotation.Desktop is { } expected)
                 {
+                    if (rotation.Interrupted is { } captured)
+                    {
+                        // A new turn, a pause or an approval since the first scan
+                        // invalidates the decision. Never revive a historical snapshot.
+                        var verified = await PrepareRotationAsync(rotation, true, cancellationToken);
+                        if (verified?.Desktop != expected || verified.Interrupted is not { } live ||
+                            live.Chats.Length != captured.Chats.Length ||
+                            !live.Chats.Select(c => (c.Id, c.TurnId)).ToHashSet()
+                                .SetEquals(captured.Chats.Select(c => (c.Id, c.TurnId)))) return ProfileBusy;
+                        if (continueChats)
+                        {
+                            chatSnapshot = live;
+                            if (_chatSessions is ChatSessionService stored) stored.SaveTransitionSnapshot(live);
+                        }
+                    }
                     if (_processService is not IRotationProcessService processes ||
                         processes.FindRotationDesktop() != expected || !RotationStillValid(rotation) ||
                         Convert.ToHexString(SHA256.HashData(savedTarget!)) != rotation.TargetVersion ||
@@ -341,8 +383,7 @@ public sealed partial class AccountSwitcherService
                 WriteActiveProfile(profile.Name);
             }
             _chatSessions?.InvalidateColdStart();
-            // Restore only an idle desktop that we closed. Rotation never transfers
-            // drafts, sends continuation messages or opens an already closed app.
+            // Only reopen the desktop we closed. No cold-start chat replay during rotation.
             if (!reopen)
                 return new SwitchResult(true, profile.Name, "Profile ready for the next launch.", backupDirectory);
             RecoverDrafts(running: false);
@@ -378,8 +419,11 @@ public sealed partial class AccountSwitcherService
                             }, () =>
                             {
                                 recovery.CheckBeforeDispatch();
+                                if (rotation != null && !RotationTargetUnchanged(rotation, targetBytes))
+                                    throw new InvalidOperationException("The active login changed before continuation.");
                                 report?.Invoke(new("sending"));
-                            }, onRechecking: () => { recovery.CheckBeforeDispatch(); report?.Invoke(new("rechecking")); });
+                            }, onRechecking: () => { recovery.CheckBeforeDispatch(); report?.Invoke(new("rechecking")); },
+                                automaticRotation: rotation != null);
                         }
                         else outcome = await _chatSessions.ContinueAsync(chatSnapshot, recovery.Token);
                         recovery.CheckBeforeDispatch();

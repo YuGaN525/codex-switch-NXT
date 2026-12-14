@@ -215,6 +215,7 @@ export interface BootstrapData {
     rotationProfiles?: string[]
     rotationMinimumPercent?: number
     rotationLegacy?: boolean
+    rotationContinueInterrupted?: boolean
     realtimeChats?: boolean
     pendingProfileLogin?: boolean
     backupDays?: number

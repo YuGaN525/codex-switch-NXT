@@ -13,7 +13,8 @@ internal enum OperationEvent
 {
     SwitchProfile, BeginLogin, FinishLogin, CancelLogin, UpdateProfile, DeleteProfile,
     CreateBackup, RestoreBackup, DeleteBackup, CleanupBackups, LimitsRefresh,
-    CreateApiKey, DeleteApiKey, OpenCodex, CodexRunning, CodexClosed, CodexUpdating, ChatCapture
+    CreateApiKey, DeleteApiKey, OpenCodex, CodexRunning, CodexClosed, CodexUpdating, ChatCapture,
+    RotationCheck, RotationNoTarget, RotationDeferred, RotationSwitch, RotationContinue
 }
 
 internal enum OperationResult { Success, Partial, Failed }
@@ -131,6 +132,11 @@ public sealed partial class SqliteAppDatabase
         var name = kind switch
         {
             OperationEvent.SwitchProfile => "profile.switch",
+            OperationEvent.RotationCheck => "rotation.check",
+            OperationEvent.RotationNoTarget => "rotation.noTarget",
+            OperationEvent.RotationDeferred => "rotation.deferred",
+            OperationEvent.RotationSwitch => "rotation.switch",
+            OperationEvent.RotationContinue => "rotation.continue",
             OperationEvent.BeginLogin => "profile.login.begin",
             OperationEvent.FinishLogin => "profile.login.finish",
             OperationEvent.CancelLogin => "profile.login.cancel",

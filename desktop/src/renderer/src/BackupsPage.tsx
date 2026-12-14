@@ -6,6 +6,11 @@ import { Confirm, ErrorMessage, HelpPopover, PageHeader, Pending, useBridgeQuery
 
 const logEvents: Record<string, TranslationKey> = {
   'profile.switch': 'activity.profileSwitch',
+  'rotation.check': 'activity.rotationCheck',
+  'rotation.noTarget': 'activity.rotationNoTarget',
+  'rotation.deferred': 'activity.rotationDeferred',
+  'rotation.switch': 'activity.rotationSwitch',
+  'rotation.continue': 'activity.rotationContinue',
   'profile.login.begin': 'activity.loginBegin',
   'profile.login.finish': 'activity.loginFinish',
   'profile.login.cancel': 'activity.loginCancel',

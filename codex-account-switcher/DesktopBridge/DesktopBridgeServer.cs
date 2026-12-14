@@ -144,7 +144,7 @@ public sealed partial class DesktopBridgeServer
         CancellationToken cancellationToken, Func<bool>? authorize = null)
     {
         if (!AllowedCommands.Contains(request.Command) ||
-            authorize is not null && request.Command is "getWorkspaceLimits" or "queryWorkspaceTemporarily")
+            authorize is not null && request.Command is "getWorkspaceLimits" or "queryWorkspaceTemporarily" or "setQuotaRotation")
         {
             return DesktopBridgeResponse.Failure(request.Id, "Unsupported desktop command.");
         }
@@ -331,9 +331,11 @@ public sealed partial class DesktopBridgeServer
                     throw new ArgumentException("preferences.rotationRange");
                 minimum = number;
             }
-            RotationPolicy.Save(_database, layout, switcher, _fileSystem, selected, minimum);
+            var resume = options.TryGetProperty("continueInterrupted", out _) && RequiredBoolean(payload, "continueInterrupted");
+            RotationPolicy.Save(_database, layout, switcher, _fileSystem, selected, minimum, resume);
             UsageRefreshWorker.RequestRefresh(_database);
-            return new { rotationProfiles = selected, rotationMinimumPercent = minimum };
+            return new { rotationProfiles = selected, rotationMinimumPercent = minimum,
+                rotationContinueInterrupted = selected.Length != 0 && minimum.HasValue && resume };
         }
         if (command is "exportProfiles" or "importProfiles")
         {
@@ -490,6 +492,7 @@ public sealed partial class DesktopBridgeServer
             rotationProfiles = rotation?.Members.Select(m => m.Name).ToArray() ?? [],
             rotationMinimumPercent = rotation?.MinimumPercent ?? (rotation?.Legacy == true ? 0 : RotationPolicy.DefaultMinimumPercent),
             rotationLegacy = rotation?.Legacy == true,
+            rotationContinueInterrupted = rotation is { Legacy: false, ContinueInterrupted: true },
             realtimeChats = _database.GetSetting("realtimeChats") != "false",
             pendingProfileLogin = layout is not null && new AccountSwitcherService(layout, _fileSystem, _processService, _database).HasPendingProfileLogin(),
             backupDays = _database.GetSetting("backupCleanupEnabled") == "false" ? 0 : _database.ReadRetentionDays("backupRetentionDays", 30),

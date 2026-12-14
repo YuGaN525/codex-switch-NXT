@@ -87,7 +87,7 @@ export function SettingsPage({ data, runtime, t, actions, refresh, limits, reloa
           }} />
         </SettingRow>
       </SettingGroup>
-      <RotationSettings key={JSON.stringify([data.diagnostics.codexHome, settings.rotationProfiles, settings.rotationMinimumPercent, settings.rotationLegacy])}
+      <RotationSettings key={JSON.stringify([data.diagnostics.codexHome, settings.rotationProfiles, settings.rotationMinimumPercent, settings.rotationLegacy, settings.rotationContinueInterrupted])}
         data={data} limits={limits} reloadLimits={reloadLimits} actions={actions} updateSettings={updateSettings} t={t} />
     </>}
     {tab === 'storage' && <>
@@ -131,6 +131,7 @@ function RotationSettings({ data, limits, reloadLimits, t, actions, updateSettin
   const saved = data.settings.rotationProfiles ?? []
   const [selected, setSelected] = useState(saved)
   const [minimum, setMinimum] = useState(String(data.settings.rotationMinimumPercent ?? 10))
+  const [resume, setResume] = useState(data.settings.rotationContinueInterrupted ?? false)
   const valid = /^\d{1,2}$/.test(minimum)
   const hint = useId()
   const disabled = actions.busy || data.settings.pendingProfileLogin || !data.diagnostics.codexHome
@@ -143,10 +144,11 @@ function RotationSettings({ data, limits, reloadLimits, t, actions, updateSettin
   async function apply(names: string[]) {
     if (names.length && !valid) return
     const minimumPercent = names.length ? Number(minimum) : 10
-    const payload = names.length ? { names, minimumPercent } : { names }
+    const payload = names.length ? { names, minimumPercent, ...(resume ? { continueInterrupted: true } : {}) } : { names }
     if (await actions.run('setQuotaRotation', payload, t('preferences.rotationSaved'))) {
       setSelected(names)
-      updateSettings({ rotationProfiles: names, rotationMinimumPercent: minimumPercent, rotationLegacy: false })
+      updateSettings({ rotationProfiles: names, rotationMinimumPercent: minimumPercent, rotationLegacy: false,
+        rotationContinueInterrupted: names.length > 0 && resume })
     } else await reloadLimits()
   }
   return <SettingGroup title={t('preferences.rotation')}>
@@ -154,6 +156,9 @@ function RotationSettings({ data, limits, reloadLimits, t, actions, updateSettin
       {saved.length > 0 && <button className="button" disabled={disabled} onClick={() => void apply([])}>
         {t('preferences.rotationOff')}
       </button>}
+    </SettingRow>
+    <SettingRow title={t('preferences.rotationContinue')} description={t('preferences.rotationContinueHelp')}>
+      <Toggle label={t('preferences.rotationContinue')} checked={resume} disabled={disabled} change={setResume} />
     </SettingRow>
     <SettingRow title={t('preferences.rotationMinimum')}
       description={data.settings.rotationLegacy ? t('preferences.rotationLegacy') : t('preferences.rotationWindows')}>

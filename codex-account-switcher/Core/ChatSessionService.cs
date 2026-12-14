@@ -44,6 +44,8 @@ internal sealed record PendingChatObservation(ChatSessionService Service, ChatSe
 public interface IChatSessionService
 {
     Task<bool> IsIdleForRotationAsync(CancellationToken cancellationToken) => Task.FromResult(false);
+    Task<ChatSessionSnapshot?> ReadRotationSnapshotAsync(CancellationToken token) =>
+        Task.FromResult<ChatSessionSnapshot?>(null);
     Task<ChatSessionSnapshot> CaptureAsync(CancellationToken cancellationToken);
     Task<ChatContinuationOutcome> ContinueAsync(ChatSessionSnapshot snapshot, CancellationToken cancellationToken);
     ChatSessionSnapshot? ReadLatestForColdStart() => null;
@@ -158,30 +160,52 @@ public sealed class ChatSessionService : IChatSessionService
         return client.CallAsync(caller, "list_threads", arguments, cancellationToken);
     }
 
-    public async Task<bool> IsIdleForRotationAsync(CancellationToken cancellationToken)
+    public async Task<bool> IsIdleForRotationAsync(CancellationToken cancellationToken) =>
+        await InspectRotationAsync(false, cancellationToken) != null;
+
+    public Task<ChatSessionSnapshot?> ReadRotationSnapshotAsync(CancellationToken token) =>
+        InspectRotationAsync(true, token);
+
+    private async Task<ChatSessionSnapshot?> InspectRotationAsync(bool allowActive, CancellationToken cancellationToken)
     {
-        // Read live status without saving a chat snapshot or reading message bodies.
-        // A missing caller, truncated page or unknown status cannot prove idleness.
-        if (LatestThreadId() is not { } caller) return false;
+        // Only inspect current activity. A previously interrupted turn must never
+        // become eligible merely because a later account rotation takes place.
+        if (LatestThreadId() is not { } caller) return null;
         var client = _client.ForDesktopOperation();
         var cursors = new HashSet<string>();
-        var includesCaller = false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var active = new List<(string Id, string Title)>();
         string? cursor = null;
         do
         {
             var page = await ListThreadsAsync(client, caller, cursor, cancellationToken);
-            if (page["threads"] is not JsonArray threads) return false;
+            if (page["threads"] is not JsonArray threads) return null;
             foreach (var item in threads)
             {
                 if (item is not JsonObject thread || Text(thread["kind"]) != "codex" ||
-                    Text(thread["hostId"]) != "local" || Text(thread["id"]) is not { } id ||
-                    Text(thread["status"]) is not ("idle" or "notLoaded")) return false;
-                includesCaller |= id == caller;
+                    Text(thread["hostId"]) != "local" || Text(thread["id"]) is not { Length: > 0 } id ||
+                    !seen.Add(id)) return null;
+                var status = Text(thread["status"]);
+                if (status is "idle" or "notLoaded") continue;
+                if (!allowActive || status != "active") return null;
+                active.Add((id, Text(thread["title"]) ?? id));
             }
             cursor = Text(page["nextCursor"]);
-            if (page["nextCursor"] is not null && (string.IsNullOrEmpty(cursor) || !cursors.Add(cursor))) return false;
+            if (page["nextCursor"] is not null && (string.IsNullOrEmpty(cursor) || !cursors.Add(cursor))) return null;
         } while (cursor is not null);
-        return includesCaller;
+        if (!seen.Contains(caller)) return null;
+        var chats = new List<ChatState>();
+        foreach (var (id, title) in active)
+        {
+            var detail = await ReadThread(client, id, cancellationToken);
+            if (Text(detail["thread"]?["id"]) is { } returned && returned != id ||
+                Text(detail["thread"]?["status"]?["type"]) != "active" || Flags(detail).Length != 0 ||
+                detail["turns"] is not JsonArray { Count: > 0 } turns ||
+                Text(turns[0]?["id"]) is not { Length: > 0 } turnId ||
+                Text(turns[0]?["status"]) != "inProgress" || turns[0]?["error"] != null) return null;
+            chats.Add(new(id, title, "active", false, turnId, "inProgress", [], null));
+        }
+        return new(Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow, chats.ToArray());
     }
 
     internal async Task<ChatSessionSnapshot> CollectAsync(CancellationToken cancellationToken)
@@ -264,7 +288,7 @@ public sealed class ChatSessionService : IChatSessionService
     internal async Task<ChatContinuationOutcome> ContinueAsync(ChatSessionSnapshot snapshot, TimeSpan recoveryGrace,
         CancellationToken cancellationToken, long? windowReadyTimestamp = null, Action? onGraceElapsed = null,
         Action? beforeSend = null, Action? onRechecking = null, TimeSpan? observationWindow = null,
-        TimeSpan? observationPollInterval = null)
+        TimeSpan? observationPollInterval = null, bool automaticRotation = false)
     {
         var started = windowReadyTimestamp ?? Stopwatch.GetTimestamp();
         cancellationToken.ThrowIfCancellationRequested();
@@ -382,7 +406,9 @@ public sealed class ChatSessionService : IChatSessionService
                 var receipt = await verifiedClient.CallAsync(chat.Id, "send_message_to_thread", new JsonObject
                 {
                     ["threadId"] = chat.Id, ["hostId"] = "local",
-                    ["prompt"] = "Продолжи предыдущую задачу с места остановки после переключения аккаунта Codex. Сначала проверь, что уже выполнено, и продолжай оставшуюся работу в рамках прежних указаний пользователя."
+                    ["prompt"] = automaticRotation
+                        ? RotationContinuationPrompt()
+                        : "Продолжи предыдущую задачу с места остановки после переключения аккаунта Codex. Сначала проверь, что уже выполнено, и продолжай оставшуюся работу в рамках прежних указаний пользователя."
                 }, token, () =>
                 {
                     beforeSend?.Invoke();
@@ -412,6 +438,13 @@ public sealed class ChatSessionService : IChatSessionService
         if (superseded != 0) return new("Снимок чатов уже обновлён.", true);
         return SnapshotOutcome(current);
     }
+
+    private string RotationContinuationPrompt() => _database?.GetSetting("language") switch
+    {
+        "zh" => "账号已自动轮换。请先核对已完成的工作，从中断处继续原任务，遵守之前的要求。不要重复执行已完成的操作，也不要代替用户确认。",
+        "ru" => "Аккаунт сменился автоматически. Проверь, что уже выполнено, и продолжи прерванную задачу по прежним указаниям. Не повторяй выполненные действия и не подтверждай их за пользователя.",
+        _ => "The account rotated automatically. Check progress and resume the interrupted task under the original instructions. Do not repeat completed actions or provide approvals on the user's behalf."
+    };
 
     internal ChatContinuationOutcome? ReadIncompleteOutcome(ChatSessionSnapshot captured)
     {

@@ -11,7 +11,8 @@ internal sealed record RotationMember(string Name, string Fingerprint, string? O
     internal bool Matches(RotationReading reading) =>
         Fingerprint == reading.Usage.AccountFingerprint && (OwnerKey is null || OwnerKey == reading.OwnerKey);
 }
-internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members, int? MinimumPercent = null)
+internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members, int? MinimumPercent = null,
+    bool ContinueInterrupted = false)
 {
     // Missing in 4.1.1. Never grant permission to restart an idle desktop on upgrade.
     internal const int DefaultMinimumPercent = 10;
@@ -44,7 +45,7 @@ internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members, i
         !string.IsNullOrWhiteSpace(usage.AccountFingerprint) && CodexUsageService.IsSubscriptionPlan(usage.PlanName);
 
     internal static void Save(SqliteAppDatabase db, CodexHomeLayout layout, AccountSwitcherService switcher,
-        IFileSystem files, string[] names, int? minimumPercent)
+        IFileSystem files, string[] names, int? minimumPercent, bool continueInterrupted = false)
     {
         var key = Key(layout.CodexHome);
         if (names.Length == 0) { db.SetSetting(key, ""); return; }
@@ -71,7 +72,8 @@ internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members, i
             if (!CanJoin(data)) throw new ArgumentException("preferences.rotationNoSubscription");
             members.Add(new(name, data.AccountFingerprint!, bindings[name].OwnerKey));
         }
-        db.SetSetting(key, JsonSerializer.Serialize(new RotationPolicy(Guid.NewGuid(), members.ToArray(), minimumPercent)));
+        db.SetSetting(key, JsonSerializer.Serialize(new RotationPolicy(Guid.NewGuid(), members.ToArray(), minimumPercent,
+            minimumPercent.HasValue && continueInterrupted)));
     }
 }
 
@@ -84,7 +86,8 @@ internal sealed record RotationReading(CodexUsageResult Usage, string Version, b
             OwnerKey is not null && other.OwnerKey is not null && OwnerKey != other.OwnerKey);
 }
 internal sealed record RotationPlan(string Source, string Target, string SourceVersion, string TargetVersion,
-    string Marker, DateTimeOffset ValidUntil, CodexDesktopInstance? Desktop = null);
+    string Marker, DateTimeOffset ValidUntil, CodexDesktopInstance? Desktop = null,
+    ChatSessionSnapshot? Interrupted = null);
 
 // Only 4.1.1 policies need the two observations spanning a natural exit.
 internal sealed class QuotaRotation
@@ -158,26 +161,44 @@ internal sealed class QuotaRotation
 
             var now = DateTimeOffset.UtcNow;
             var running = switcher.IsCodexRunning();
+            var source = policy.Members.FirstOrDefault(m => m.Name == active);
+            if (source == null) { Reset(); return; }
+            var below = fresh.TryGetValue(active, out var current) && source.Matches(current) && current.Ready
+                ? AtOrBelowMinimum(current.Usage, now, policy.MinimumPercent ?? 0) : null;
+            DiagnosticLogWorker.Record(db, OperationEvent.RotationCheck,
+                below.HasValue ? OperationResult.Success : OperationResult.Partial);
             var plan = Observe(policy, active, files.ReadAllText(layout.ActiveProfilePath), fresh, running, now);
-            if (plan is null) return;
+            if (plan is null)
+            {
+                if (below == true && !policy.Legacy)
+                    DiagnosticLogWorker.Record(db, OperationEvent.RotationNoTarget, OperationResult.Partial);
+                return;
+            }
             var cooldown = RotationPolicy.Key(home) + ".after";
             if (long.TryParse(db.GetSetting(cooldown), out var until) && now.ToUnixTimeSeconds() < until) return;
 
             if (running)
             {
-                var desktop = await switcher.IdleDesktopForRotationAsync(token);
-                if (desktop is null) return;
-                plan = plan with { Desktop = desktop };
+                var prepared = await switcher.PrepareRotationAsync(plan, policy.ContinueInterrupted && !policy.Legacy, token);
+                if (prepared is null)
+                {
+                    DiagnosticLogWorker.Record(db, OperationEvent.RotationDeferred, OperationResult.Partial);
+                    return;
+                }
+                plan = prepared;
             }
             token.ThrowIfCancellationRequested();
             if (DateTimeOffset.UtcNow >= plan.ValidUntil) return;
             // Persist before the attempt so a failed write or restart cannot cause a loop.
             db.SetSetting(cooldown, now.AddMinutes(10).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
             var result = await switcher.SwitchToAsync(plan.Target, token, null, plan);
-            DiagnosticLogWorker.Record(db, OperationEvent.SwitchProfile,
+            DiagnosticLogWorker.Record(db, OperationEvent.RotationSwitch,
                 result.Success ? OperationResult.Success : OperationResult.Failed);
             if (result.Success)
             {
+                if (plan.Interrupted is { Chats.Length: > 0 })
+                    DiagnosticLogWorker.Record(db, OperationEvent.RotationContinue,
+                        result.Continuation is { RequiresReview: false } ? OperationResult.Success : OperationResult.Partial);
                 if (!policy.Legacy) db.SetSetting(cooldown, "");
                 UsageRefreshWorker.RequestRefresh(db);
             }
@@ -186,7 +207,7 @@ internal sealed class QuotaRotation
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Reset();
-            DiagnosticLogWorker.Record(db, OperationEvent.SwitchProfile, OperationResult.Failed);
+            DiagnosticLogWorker.Record(db, OperationEvent.RotationSwitch, OperationResult.Failed);
         }
     }
 }

@@ -98,7 +98,7 @@ public sealed class WindowsCodexProcessService : ICodexProcessService, IRotation
     CodexDesktopInstance? IRotationProcessService.FindRotationDesktop() =>
         WindowsCodexDesktopProbe.FindOpenProcess(requireUnique: true);
 
-    // Background rotation may ask the verified idle window to close once. Never
+    // Background rotation may ask the verified window to close once. Never
     // escalate to the manual switcher's process termination path on timeout.
     async Task<bool> IRotationProcessService.TryCloseForRotationAsync(CodexDesktopInstance desktop,
         TimeSpan timeout, CancellationToken token)

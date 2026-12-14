@@ -4,7 +4,7 @@ Windows 上的 Codex 多账号管理工具。可按账号查看各工作区的�
 
 **Windows 10 / 11** · **中文 / English / Русский** · [MIT 许可证](LICENSE) · [问题反馈](https://github.com/YuGaN525/codex-switch-NXT/issues)
 
-**[下载 Windows x64 安装包 · v4.1.5](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.5/codex-switch-NXT-4.1.5-x64-Setup.exe)** · [校验文件](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.5/SHA256SUMS.txt) · [版本记录](https://github.com/YuGaN525/codex-switch-NXT/releases)
+**[下载 Windows x64 安装包 · v4.1.6](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.6/codex-switch-NXT-4.1.6-x64-Setup.exe)** · [校验文件](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.6/SHA256SUMS.txt) · [版本记录](https://github.com/YuGaN525/codex-switch-NXT/releases)
 
 ## 安装
 
@@ -12,7 +12,7 @@ Windows 上的 Codex 多账号管理工具。可按账号查看各工作区的�
 2. 下载上面的安装程序和校验文件。此版本未使用 Windows Authenticode 签名。可以在下载目录运行以下命令，对照 `SHA256SUMS.txt` 检查文件完整性。
 
    ```powershell
-   Get-FileHash .\codex-switch-NXT-4.1.5-x64-Setup.exe -Algorithm SHA256
+   Get-FileHash .\codex-switch-NXT-4.1.6-x64-Setup.exe -Algorithm SHA256
    ```
 
 3. 运行安装程序，保留默认的独立安装目录。安装完成后从开始菜单打开 **codex-switch-NXT**。已包含运行环境，无需单独安装 .NET 或 Node.js。
@@ -60,13 +60,23 @@ NXT 拥有独立的安装目录、卸载标识和开机启动设置。内置更�
 | --- | --- |
 | Codex 已关闭 | 更新登录并保持关闭，下次启动使用新账号 |
 | Codex 正在运行且可确认空闲 | 请求正常关闭窗口，确认原进程退出后备份、切换并重新打开 Codex |
-| 有任务在运行、等待确认、无法确认空闲，或窗口拒绝关闭 | 暂缓切换，不强制结束原进程 |
+| 有任务在运行 | 默认等待。开启“轮换后自动继续中断的对话”后，可在确认任务可续接时切换 |
+| 等待审批、需要用户输入、状态不明或窗口拒绝关闭 | 暂缓切换，不强制结束原进程 |
 | 当前账号不在池内、账号身份变更或正在添加账号 | 保留原登录，检查登录身份和名单 |
 | 候选账号不可用 | 跳过身份不符、登录异常、额度不足或读数不完整的账号。没有符合条件的账号时保持原登录 |
 | 网络错误、HTTP 429、读数超过 90 秒或重置时间已过 | 不使用旧缓存作出切换决定 |
 | 已尝试切换但未成功 | 等待 10 分钟再尝试，避免反复打扰 |
 
-启用最低值规则后，轮换池约每分钟检查一次，所有账号约每 5 分钟刷新一次。保存设置或手动刷新额度也会触发检查。切换取决于最近一次有效读数，可能有延迟。自动轮换不会跨账号发送续接消息或主动搬移草稿和侧边栏。请在开始新工作前核对当前账号和工作区。
+启用最低值规则后，轮换池约每分钟检查一次，所有账号约每 5 分钟刷新一次。保存设置或手动刷新额度也会触发检查。切换取决于最近一次有效读数，可能有延迟。自动轮换不会主动搬移草稿和侧边栏。
+
+## 轮换后自动继续中断的对话
+
+在 **设置 → 聊天 → 账号轮换** 中打开 **轮换后自动继续中断的对话**，点击 **保存并启用轮换**。此项默认关闭，独立于手动切换时的聊天恢复选项。旧版轮换池升级后也需要主动开启。
+
+- 开启后，达到最低值时可以在任务运行中重启 Codex。新账号可能接触原对话上下文，请仅在所有入池账号都有权访问这些内容时使用。
+- 关闭窗口前两次检查本地活动对话。如果任务变化、等待审批或用户输入、状态无法确认，就暂缓切换。已关闭的 Codex 保持关闭。
+- 新账号启动后先等待 Codex 自行恢复。只对本次切换前仍在运行、切换后确认同一轮已中断的对话发送一次继续指令。跳过旧暂停、已完成、失败、已有新消息或已自行恢复的任务。发送结果不确定时不会重复发送，请手动核对。
+- 在 **备份和日志 → 活动日志** 查看轮换额度检查、无可用候选、暂缓、切换及续接结果。检查成功表示当前账号读数可用于判断。轮换和续接分别记录，续接失败不会回滚已切换的账号。日志不记录对话正文。
 
 ## 数据和隐私
 
@@ -112,4 +122,6 @@ Download the [Windows x64 installer and SHA-256 checksum](https://github.com/YuG
 
 codex-switch-NXT is an MIT-licensed Windows fork of Svichka. Under **Settings → Chats → Profile rotation**, refresh subscriptions, select subscribed accounts in order, set a minimum (0–99%) and save. Rotation is off by default. You can save one subscribed account even with zero or unavailable quota. Switching requires two distinct subscribed accounts with valid sign-ins and fresh usage data.
 
-You can save several profiles in one workspace. Within that workspace, rotation requires distinguishable members and skips copies of the current login. When any current quota reaches or falls below the minimum, NXT selects the next account with every reported quota strictly above it. It restarts an idle desktop, waits if activity is unknown or ongoing and leaves a closed app closed. It never replays tasks across accounts. Save existing v4.1.1 settings again to enable this behavior.
+You can save several profiles in one workspace. Within that workspace, rotation requires distinguishable members and skips copies of the current login. When any current quota reaches or falls below the minimum, NXT selects the next account with every reported quota strictly above it. Save existing v4.1.1 settings again to enable this behavior.
+
+By default, rotation waits for an idle desktop and leaves a closed app closed. **Resume interrupted chats after rotation** allows a restart during active work. Enable it only for accounts authorized to access the original chat context. NXT waits for Codex to recover, then requests continuation once for each verified interruption. Pending approvals, user input or unknown activity defer rotation. Review rotation and recovery results in the activity log.
