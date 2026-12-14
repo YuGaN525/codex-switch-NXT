@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { Database, FolderOpen, MessagesSquare, Monitor, Settings2 } from 'lucide-react'
 import { build } from '../../../package.json'
-import type { BootstrapData, RuntimeSummary } from '../../shared/contracts'
+import type { BootstrapData, ProfileLimits, RuntimeSummary } from '../../shared/contracts'
 import type { Translator } from './locales/i18n'
 import { TimeZoneSetting } from './TimeZoneSetting'
 import { DesktopNoticeSettings } from './DesktopNoticeSettings'
@@ -14,6 +14,8 @@ import { PageHeader, SettingGroup, SettingRow, type Actions } from './ui'
 type Props = {
   data: BootstrapData; runtime: RuntimeSummary; t: Translator; actions: Actions
   refresh: () => Promise<BootstrapData | null>
+  limits: ProfileLimits[]
+  reloadLimits: () => Promise<void>
   updateSettings: (values: Partial<BootstrapData['settings']>) => void
   chooseCodexHome: () => Promise<void>
   release: ReleaseControls
@@ -29,7 +31,7 @@ const tabs = [
   { id: 'maintenance', label: 'preferences.maintenance', icon: Settings2 }
 ] as const
 
-export function SettingsPage({ data, runtime, t, actions, refresh, updateSettings, chooseCodexHome, release }: Props) {
+export function SettingsPage({ data, runtime, t, actions, refresh, limits, reloadLimits, updateSettings, chooseCodexHome, release }: Props) {
   const [tab, setTab] = useState<(typeof tabs)[number]['id']>('interface')
   const settings = data.settings
 
@@ -86,7 +88,7 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
         </SettingRow>
       </SettingGroup>
       <RotationSettings key={JSON.stringify([data.diagnostics.codexHome, settings.rotationProfiles, settings.rotationMinimumPercent, settings.rotationLegacy])}
-        data={data} actions={actions} updateSettings={updateSettings} t={t} />
+        data={data} limits={limits} reloadLimits={reloadLimits} actions={actions} updateSettings={updateSettings} t={t} />
     </>}
     {tab === 'storage' && <>
       <SettingGroup title={t('preferences.retention')}>
@@ -124,7 +126,8 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
   </section>
 }
 
-function RotationSettings({ data, t, actions, updateSettings }: Pick<Props, 'data' | 't' | 'actions' | 'updateSettings'>) {
+function RotationSettings({ data, limits, reloadLimits, t, actions, updateSettings }:
+  Pick<Props, 'data' | 'limits' | 'reloadLimits' | 't' | 'actions' | 'updateSettings'>) {
   const saved = data.settings.rotationProfiles ?? []
   const [selected, setSelected] = useState(saved)
   const [minimum, setMinimum] = useState(String(data.settings.rotationMinimumPercent ?? 10))
@@ -132,6 +135,11 @@ function RotationSettings({ data, t, actions, updateSettings }: Pick<Props, 'dat
   const hint = useId()
   const disabled = actions.busy || data.settings.pendingProfileLogin || !data.diagnostics.codexHome
   const ordered = selected.filter(id => data.profiles.some(p => p.name === id))
+  const byName = new Map(limits.map(item => [item.name, item]))
+  const unavailable = ordered.some(id => !byName.get(id)?.canJoinRotation)
+  async function refreshPlans() {
+    if (await actions.run('refreshLimits')) await reloadLimits()
+  }
   async function apply(names: string[]) {
     if (names.length && !valid) return
     const minimumPercent = names.length ? Number(minimum) : 10
@@ -159,17 +167,29 @@ function RotationSettings({ data, t, actions, updateSettings }: Pick<Props, 'dat
     <p id={hint} role={valid ? undefined : 'alert'} className="rotation-hint">
       {valid ? t('preferences.rotationExample', { percent: Number(minimum) }) : t('preferences.rotationRange')}
     </p>
+    <SettingRow title={t('preferences.rotationPool', { count: ordered.length })}
+      description={unavailable ? t('preferences.rotationUnavailable') : t('preferences.rotationEligibility')}>
+      <button className="button" disabled={disabled} onClick={() => void refreshPlans()}>
+        {t('preferences.rotationRefresh')}
+      </button>
+    </SettingRow>
     {data.profiles.map(p => {
       const index = ordered.indexOf(p.name)
-      return <SettingRow key={p.name} title={p.displayName}>
+      const usage = byName.get(p.name)
+      const eligible = usage?.canJoinRotation === true
+      const label = eligible ? usage.planName : usage?.planName === 'Free'
+        ? t('preferences.rotationFree') : t('preferences.rotationUnknown')
+      return <SettingRow key={p.name} title={p.displayName}
+        description={eligible && (!usage.success || p.credentialStatus !== 'ready') ? t('preferences.rotationDeferred') : undefined}>
+        <span className={'status-pill' + (eligible ? ' status-pill--ready' : '')}>{label}</span>
         {index >= 0 && <span className="status-pill">#{index + 1}</span>}
         <Toggle label={p.displayName} checked={index >= 0}
-          disabled={disabled || (index < 0 && p.credentialStatus !== 'ready')}
+          disabled={disabled || (index < 0 && !eligible)}
           change={on => setSelected(on ? [...ordered, p.name] : ordered.filter(id => id !== p.name))} />
       </SettingRow>
     })}
     <div className="settings-footer"><button className="button button--primary"
-      disabled={disabled || !valid || ordered.length < 2 || ordered.length > 256}
+      disabled={disabled || !valid || unavailable || ordered.length === 0 || ordered.length > 256}
       onClick={() => void apply(ordered)}>{t('preferences.rotationSave')}</button></div>
   </SettingGroup>
 }

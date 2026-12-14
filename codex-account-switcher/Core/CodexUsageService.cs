@@ -71,44 +71,43 @@ public sealed partial class CodexUsageService
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
         var planCode = GetString(document.RootElement, "plan_type");
+        var plan = ReadPlanName(planCode);
+        var fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(auth.AccountId)));
         var windows = ParseUsageWindows(document.RootElement, !string.IsNullOrWhiteSpace(planCode));
         var banked = await ReadBankedResetsAsync(document.RootElement, auth, trackGrants, cancellationToken);
         if (windows.FiveHour is null && windows.Weekly is null && windows.Monthly is null && !windows.ValidWithoutKnownWindow && banked is null)
         {
-            // A successful HTTP status can carry a changed or incomplete schema.
-            // Keep the last known windows, with a warning, for the same login.
+            // The plan may still be explicit even when the quota schema changed.
             return CodexUsageResult.Failed("Ответ usage endpoint получен, но поля лимитов Codex в нём не распознаны.")
-                with { Retryable = true };
+                with { Retryable = true, PlanName = plan,
+                    AccountFingerprint = string.IsNullOrWhiteSpace(planCode) ? null : fingerprint };
         }
 
         return CodexUsageResult.Succeeded(windows.FiveHour, windows.Weekly, DateTimeOffset.UtcNow)
-            with { PlanName = ReadPlanName(planCode), Banked = banked, Monthly = windows.Monthly,
+            with { PlanName = plan, Banked = banked, Monthly = windows.Monthly,
                 HasUnrecognizedWindows = windows.HasUnrecognizedWindows,
-                AccountFingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-                    System.Text.Encoding.UTF8.GetBytes(auth.AccountId))) };
+                AccountFingerprint = fingerprint };
     }
 
     // Mirrors the Codex status labels for RateLimitStatusPayload.plan_type.
+    private static readonly Dictionary<string, string> SubscriptionPlans = new(StringComparer.Ordinal)
+    {
+        ["go"] = "Go", ["plus"] = "Plus", ["prolite"] = "Pro 100", ["pro"] = "Pro 200", ["promax"] = "Pro 500",
+        ["team"] = "Business", ["self_serve_business_usage_based"] = "Business",
+        ["self_serve_business_prolite"] = "Business Premium",
+        ["enterprise_cbp_automation"] = "Enterprise (Automation)",
+        ["business"] = "Enterprise", ["enterprise"] = "Enterprise", ["ent26"] = "Enterprise",
+        ["enterprise_cbp_usage_based"] = "Enterprise", ["edu"] = "Edu", ["education"] = "Edu",
+        ["edu_plus"] = "Edu Plus", ["edu_pro"] = "Edu Pro",
+        ["sci"] = "Academic Researchers", ["sci_plus"] = "Academic Researchers Plus"
+    };
+
     private static string? ReadPlanName(string? code) =>
-        code switch
-        {
-            "free" => "Free",
-            "go" => "Go",
-            "plus" => "Plus",
-            "prolite" => "Pro 100",
-            "promax" => "Pro 500",
-            "pro" => "Pro 200",
-            "team" or "self_serve_business_usage_based" => "Business",
-            "self_serve_business_prolite" => "Business Premium",
-            "enterprise_cbp_automation" => "Enterprise (Automation)",
-            "business" or "enterprise" or "ent26" or "enterprise_cbp_usage_based" => "Enterprise",
-            "edu" or "education" => "Edu",
-            "edu_plus" => "Edu Plus",
-            "edu_pro" => "Edu Pro",
-            "sci" => "Academic Researchers",
-            "sci_plus" => "Academic Researchers Plus",
-            _ => null
-        };
+        code == "free" ? "Free" : SubscriptionPlans.GetValueOrDefault(code ?? "");
+
+    internal static bool IsSubscriptionPlan(string? planName) =>
+        planName is not null && SubscriptionPlans.ContainsValue(planName);
 
     private static AuthReadResult ReadAuth(ReadOnlySpan<byte> authDocument)
     {

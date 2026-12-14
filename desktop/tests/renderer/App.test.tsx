@@ -54,17 +54,61 @@ function selectTab(name: string) {
 }
 
 const active: ProfileSummary = { name: 'existing', displayName: 'Fixture', active: true, hasCredentials: true, credentialStatus: 'ready' }
+const subscribed = { name: active.name, displayName: active.displayName, success: true, planName: 'Plus',
+  canJoinRotation: true, fiveHour: null, weekly: null, fetchedAt: null, error: null }
 
 describe('App', () => {
+  it('allows a single confirmed subscription with expired credentials and no usage', async () => {
+    const limits = [{ ...subscribed, success: false, error: 'offline' },
+      { ...subscribed, name: 'free', planName: 'Free', canJoinRotation: false },
+      { ...subscribed, name: 'unknown', planName: null, canJoinRotation: false }]
+    const { invoke } = setup(command => command === 'getLimits' ? limits : undefined, {
+      ...bootstrap, limits, settings: { language: 'en', theme: 'light' },
+      profiles: [{ ...active, credentialStatus: 'expired' },
+        { ...active, name: 'free', displayName: 'Basic', active: false },
+        { ...active, name: 'unknown', displayName: 'Unknown account', active: false }] })
+    await clickNav('Settings')
+    selectTab('Chats')
+    expect(screen.getByRole('switch', { name: 'Basic' })).toBeDisabled()
+    expect(screen.getByRole('switch', { name: 'Unknown account' })).toBeDisabled()
+    expect(screen.getByText('Plus')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('switch', { name: 'Fixture' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save and enable rotation' }))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('setQuotaRotation', { names: ['existing'], minimumPercent: 10 }))
+  })
+
+  it('lets users remove a downgraded account and refresh plan data without losing edits', async () => {
+    let refreshed = false
+    const limits = [{ ...subscribed, canJoinRotation: false, planName: 'Free' }]
+    const { invoke } = setup(command => {
+      if (command === 'refreshLimits') refreshed = true
+      if (command === 'getLimits') return refreshed ? [subscribed] : limits
+    }, { ...bootstrap, limits, profiles: [active], settings: { language: 'en', theme: 'light', rotationProfiles: [active.name] } })
+    await clickNav('Settings')
+    selectTab('Chats')
+    const toggle = screen.getByRole('switch', { name: 'Fixture' })
+    expect(toggle).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Save and enable rotation' })).toBeDisabled()
+    fireEvent.click(toggle)
+    expect(toggle).toBeDisabled()
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '17' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh plans and usage' }))
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(invoke).toHaveBeenCalledWith('refreshLimits', undefined)
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByRole('spinbutton')).toHaveValue(17)
+  })
+
   it('saves explicitly chosen rotation order and allows disabling it', async () => {
-    const { invoke } = setup(undefined, { ...bootstrap, settings: { language: 'en', theme: 'light' },
+    const limits = [subscribed, { ...subscribed, name: 'second', fiveHour: { percentLeft: 0, resetAt: null } }]
+    const { invoke } = setup(command => command === 'getLimits' ? limits : undefined, { ...bootstrap, limits, settings: { language: 'en', theme: 'light' },
       profiles: [active, { ...active, name: 'second', displayName: 'Second', active: false }] })
     await clickNav('Settings')
     selectTab('Chats')
     const save = screen.getByRole('button', { name: 'Save and enable rotation' })
     expect(save).toBeDisabled()
     fireEvent.click(screen.getByRole('switch', { name: 'Second' }))
-    expect(save).toBeDisabled()
+    expect(save).toBeEnabled()
     fireEvent.click(screen.getByRole('switch', { name: 'Fixture' }))
     const minimum = screen.getByRole('spinbutton', { name: 'Minimum remaining quota' })
     expect(minimum).toHaveValue(10)

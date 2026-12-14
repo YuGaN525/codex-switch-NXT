@@ -4,7 +4,7 @@ Windows 上的 Codex 多账号管理工具。查看各账号的剩余额度，�
 
 **Windows 10 / 11** · **中文 / English / Русский** · [MIT 许可证](LICENSE) · [问题反馈](https://github.com/YuGaN525/codex-switch-NXT/issues)
 
-**[下载 Windows x64 安装包 · v4.1.2](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.2/codex-switch-NXT-4.1.2-x64-Setup.exe)** · [校验文件](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.2/SHA256SUMS.txt) · [版本记录](https://github.com/YuGaN525/codex-switch-NXT/releases)
+**[下载 Windows x64 安装包 · v4.1.3](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.3/codex-switch-NXT-4.1.3-x64-Setup.exe)** · [校验文件](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.3/SHA256SUMS.txt) · [版本记录](https://github.com/YuGaN525/codex-switch-NXT/releases)
 
 ## 安装
 
@@ -12,7 +12,7 @@ Windows 上的 Codex 多账号管理工具。查看各账号的剩余额度，�
 2. 下载上面的安装程序和校验文件。此版本未使用 Windows Authenticode 签名。可以在下载目录运行以下命令，对照 `SHA256SUMS.txt` 检查文件完整性。
 
    ```powershell
-   Get-FileHash .\codex-switch-NXT-4.1.2-x64-Setup.exe -Algorithm SHA256
+   Get-FileHash .\codex-switch-NXT-4.1.3-x64-Setup.exe -Algorithm SHA256
    ```
 
 3. 运行安装程序，保留默认的独立安装目录。安装完成后从开始菜单打开 **codex-switch-NXT**。已包含运行环境，无需单独安装 .NET 或 Node.js。
@@ -25,12 +25,16 @@ NXT 拥有独立的安装目录、卸载标识和开机启动设置。内置更�
 
 轮换默认关闭。使用自己的账号或已获得授权的账号，遵守适用的[服务条款](https://openai.com/policies/terms-of-use/)和组织权限。各账号的额度与访问范围保持独立。请勿使用此功能规避限制。
 
-1. 在应用中添加账号，完成登录并刷新各账号的额度。
-2. 进入 **设置 → 聊天 → 账号轮换**。按期望顺序勾选至少两个不同的账号，包含希望自动切出的当前账号。序号代表轮换顺序。
+1. 在应用中添加已获授权的账号。进入 **设置 → 聊天 → 账号轮换**，点击 **刷新订阅与额度** 确认各账号的订阅。
+2. 按期望顺序勾选有订阅的账号，包含希望自动切出的当前账号。可先保存一个账号，加入第二个不同的订阅账号后即可轮换。序号代表轮换顺序。
 3. 填写 **最低剩余额度**，范围为 0–99 的整数，新配置预填 10%。设为 0% 时仅在额度耗尽后触发。
 4. 点击 **保存并启用轮换**，让 NXT 保持运行。修改最低值或顺序后也要保存。要关闭此功能，点击 **停用轮换**。
 
-> 从 v4.1.1 升级时，已启用的名单仍按原来的退出后切换规则运行。请检查最低值并重新保存，允许 NXT 在 Codex 空闲时重启它。
+**加入轮换池只看订阅。** NXT 通过服务返回的主套餐识别订阅，例如 Go、Plus、Pro 和组织订阅。已确认订阅的账号即使额度为零、额度暂时不可读或登录需要更新，也能加入。刷新失败时仅沿用与同一份登录凭据绑定的套餐记录。免费版和订阅未确认的账号不能新加入。更换登录后请刷新订阅。
+
+**实际切换会重新检查。** 当前账号和候选账号都需要可用登录、有效订阅和本次刷新得到的额度。账号降级后，即使还在旧名单里，也不会参与切换。可取消勾选或刷新订阅后重新保存。
+
+> 从 v4.1.1 升级时，已启用的名单仍按原来的退出后切换规则运行。请检查最低值并重新保存，允许 NXT 在 Codex 空闲时重启它。v4.1.2 的阈值和顺序会保留。
 
 ### 触发规则
 
@@ -88,4 +92,6 @@ pnpm --dir desktop exec electron-vite build
 
 Download the [Windows x64 installer and SHA-256 checksum](https://github.com/YuGaN525/codex-switch-NXT/releases/latest). This build is unsigned. Exit Svichka from the tray before starting NXT. They use separate install folders but share account data.
 
-codex-switch-NXT is an MIT-licensed Windows fork of Svichka. Under **Settings → Chats → Profile rotation**, select at least two authorized accounts in order, set a minimum (0–99%) and save. Rotation is off by default. When any current quota reaches or falls below the minimum, NXT selects the next account with every reported quota strictly above it. It restarts an idle desktop, waits if activity is unknown or ongoing and leaves a closed app closed. It never replays tasks across accounts. Save existing v4.1.1 settings again to enable this behavior.
+codex-switch-NXT is an MIT-licensed Windows fork of Svichka. Under **Settings → Chats → Profile rotation**, refresh subscriptions, select subscribed accounts in order, set a minimum (0–99%) and save. Rotation is off by default. You can save one subscribed account even with zero or unavailable quota. Switching requires two distinct subscribed accounts with valid sign-ins and fresh usage data.
+
+When any current quota reaches or falls below the minimum, NXT selects the next account with every reported quota strictly above it. It restarts an idle desktop, waits if activity is unknown or ongoing and leaves a closed app closed. It never replays tasks across accounts. Save existing v4.1.1 settings again to enable this behavior.

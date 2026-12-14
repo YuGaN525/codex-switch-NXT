@@ -73,6 +73,7 @@ export interface ProfileLimits {
   displayName: string
   success: boolean
   planName?: string | null
+  canJoinRotation?: boolean
   banked?: { availableCount: number; credits: { grantedAt: string | null; expiresAt: string | null }[] | null } | null
   fiveHour: LimitWindow | null
   monthly?: LimitWindow | null

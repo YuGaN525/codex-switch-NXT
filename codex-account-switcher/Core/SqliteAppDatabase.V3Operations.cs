@@ -263,16 +263,22 @@ public sealed partial class SqliteAppDatabase
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        if (retainPrior && !data.Success)
+        if (!data.Success)
         {
             command.CommandText = "select Data from UsageCache where CodexHome = $home and Name = $name and CredentialVersion = $credential";
             command.Parameters.AddWithValue("$home", home);
             command.Parameters.AddWithValue("$name", name);
             command.Parameters.AddWithValue("$credential", credentialVersion);
             if (command.ExecuteScalar() is string raw && JsonSerializer.Deserialize<CodexUsageResult>(raw) is { } old)
-                data = data with { FiveHour = old.FiveHour, Weekly = old.Weekly, Monthly = old.Monthly,
-                    HasUnrecognizedWindows = old.HasUnrecognizedWindows, FetchedAt = old.FetchedAt, PlanName = old.PlanName,
-                    Banked = old.Banked, AccountFingerprint = old.AccountFingerprint };
+            {
+                // Keep the known subscription for this exact credential on a failed
+                // refresh. An explicit Free or unknown plan takes precedence.
+                if (data.AccountFingerprint is null)
+                    data = data with { PlanName = old.PlanName, AccountFingerprint = old.AccountFingerprint };
+                if (retainPrior)
+                    data = data with { FiveHour = old.FiveHour, Weekly = old.Weekly, Monthly = old.Monthly,
+                        HasUnrecognizedWindows = old.HasUnrecognizedWindows, FetchedAt = old.FetchedAt, Banked = old.Banked };
+            }
             command.Parameters.Clear();
         }
         command.CommandText = """

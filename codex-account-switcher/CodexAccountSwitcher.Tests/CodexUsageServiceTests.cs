@@ -228,6 +228,8 @@ public sealed class CodexUsageServiceTests : IDisposable
 
     [Theory]
     [InlineData("prolite", "Pro 100")]
+    [InlineData("free", "Free")]
+    [InlineData("go", "Go")]
     [InlineData("promax", "Pro 500")]
     [InlineData("pro", "Pro 200")]
     [InlineData("team", "Business")]
@@ -256,6 +258,7 @@ public sealed class CodexUsageServiceTests : IDisposable
 
         Assert.True(result.Success);
         Assert.Equal(expected, result.PlanName);
+        Assert.Equal(expected is not (null or "Free"), RotationPolicy.CanJoin(result));
     }
 
     [Theory]
@@ -286,7 +289,7 @@ public sealed class CodexUsageServiceTests : IDisposable
     [InlineData("""{"plan_type":"prolite","rate_limit":42}""")]
     [InlineData("""{"plan_type":"prolite","rate_limit":{"unexpected":42}}""")]
     [InlineData("""{"plan_type":"prolite","rate_limit":{"allowed":true,"limit_reached":false,"primary_window":{}}}""")]
-    public async Task MalformedPayloadPreservesLastGoodSnapshot(string payload)
+    public async Task MalformedWindowsPreserveLastGoodQuotaButRespectAnExplicitPlan(string payload)
     {
         var database = new SqliteAppDatabase(Path.Combine(_root, "switcher.db"));
         var prior = CodexUsageResult.Succeeded(null, new CodexUsageWindow(73, null), DateTimeOffset.UtcNow)
@@ -298,9 +301,26 @@ public sealed class CodexUsageServiceTests : IDisposable
         var stored = Assert.Single(database.ReadLimits(_root)).Value;
         Assert.False(stored.Success);
         Assert.True(stored.Retryable);
-        Assert.Equal(prior.PlanName, stored.PlanName);
+        Assert.Equal(payload.Contains("prolite") ? "Pro 100" : prior.PlanName, stored.PlanName);
         Assert.Equal(prior.FetchedAt, stored.FetchedAt);
         Assert.Equal(prior.Weekly, stored.Weekly);
+    }
+
+    [Fact]
+    public async Task SubscriptionChangesTakeEffectEvenWhenQuotaWindowsAreMalformed()
+    {
+        var db = new SqliteAppDatabase(Path.Combine(_root, "subscription.db"));
+        var plus = await FetchAsync("""{"plan_type":"plus","rate_limit":42}""");
+        Assert.False(plus.Success);
+        Assert.True(RotationPolicy.CanJoin(plus));
+        db.SaveLimits(_root, "profile", "credential", plus, retainPrior: true);
+        var free = await FetchAsync("""{"plan_type":"free","rate_limit":42}""");
+        db.SaveLimits(_root, "profile", "credential", free, retainPrior: true);
+        Assert.False(RotationPolicy.CanJoin(Assert.Single(db.ReadLimits(_root)).Value));
+        db.SaveLimits(_root, "profile", "credential", plus, retainPrior: true);
+        var unknown = await FetchAsync("""{"plan_type":"future-tier","rate_limit":42}""");
+        db.SaveLimits(_root, "profile", "credential", unknown, retainPrior: true);
+        Assert.False(RotationPolicy.CanJoin(Assert.Single(db.ReadLimits(_root)).Value));
     }
 
     [Fact]

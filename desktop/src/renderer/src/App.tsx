@@ -188,6 +188,7 @@ export default function App() {
         {page === 'api' && <ApiPage actions={actions} t={t} language={language} diagnostics={data.diagnostics} />}
         {page === 'backups' && <BackupsPage actions={actions} t={t} language={language} logDays={data.settings.logDays ?? 7} refresh={refresh} />}
         {page === 'settings' && <SettingsPage data={data} runtime={runtime} t={t} actions={actions} refresh={refresh}
+          limits={limits} reloadLimits={limitsQuery.reload}
           updateSettings={updateSettings} chooseCodexHome={chooseCodexHome} release={release} />}
       </>}
     </main>

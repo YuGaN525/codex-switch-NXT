@@ -65,7 +65,7 @@ internal static class UsageRefreshWorker
         await using (await ApplicationOperationGate.AcquireAsync(database, cancellationToken))
         {
             policy = rotation is null ? null : RotationPolicy.Read(database, layout.CodexHome);
-            if (poolOnly && (policy is null || policy.Legacy || policy.Members.Length == 0)) return;
+            if (poolOnly && (policy is null || policy.Legacy || policy.Members.Length < 2)) return;
             original = switcher.ReadActiveProfile();
             originalMarker = policy is { Members.Length: > 0 } && files.FileExists(layout.ActiveProfilePath)
                 ? files.ReadAllText(layout.ActiveProfilePath) : null;

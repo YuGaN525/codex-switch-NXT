@@ -12,7 +12,7 @@ public sealed class QuotaRotationTests
         [new("a", "alpha"), new("b", "beta"), new("c", "gamma")]);
     private static CodexUsageWindow Window(double? left) => new(left, Now.AddHours(2));
     private static CodexUsageResult Reading(string id, double left) =>
-        CodexUsageResult.Succeeded(Window(left), Window(60), Now) with { AccountFingerprint = id };
+        CodexUsageResult.Succeeded(Window(left), Window(60), Now) with { AccountFingerprint = id, PlanName = "Plus" };
 
     [Fact]
     public void ClassifyOnlyFreshCompleteReadings()
@@ -43,6 +43,22 @@ public sealed class QuotaRotationTests
         ["b"] = new(Reading("beta", 30), "v2", true),
         ["c"] = new(Reading("gamma", 80), "v3", true)
     };
+
+    [Theory]
+    [InlineData("Free")]
+    [InlineData(null)]
+    [InlineData("future-tier")]
+    public void RechecksBothSubscriptionsBeforeSwitchingEvenForExistingPools(string? planName)
+    {
+        var data = Sample();
+        var policy = Policy with { MinimumPercent = 10 };
+        var rotation = new QuotaRotation();
+        RotationPlan? Pick() => rotation.Observe(policy, "a", "marker", data, true, Now);
+        data["b"] = data["b"] with { Usage = Reading("beta", 90) with { PlanName = planName } };
+        Assert.Equal("c", Pick()?.Target);
+        data["a"] = data["a"] with { Usage = Reading("alpha", 0) with { PlanName = planName } };
+        Assert.Null(Pick());
+    }
 
     [Theory]
     [InlineData(10, 10, 10, 11, "c")]
@@ -165,6 +181,14 @@ public sealed class QuotaRotationTests
     [InlineData("threshold-new-window")]
     [InlineData("threshold-failed-read")]
     [InlineData("threshold-manual-refresh")]
+    [InlineData("subscription-only")]
+    [InlineData("subscription-expired-login")]
+    [InlineData("subscription-free")]
+    [InlineData("subscription-unknown")]
+    [InlineData("subscription-changed")]
+    [InlineData("subscription-offline")]
+    [InlineData("subscription-reauth")]
+    [InlineData("subscription-duplicate")]
     public async Task IsolatedWorkerUsesOnlyConsentedAccountsAndRespectsDesktopState(string scenario)
     {
         var root = Path.Combine(Path.GetTempPath(), "nxt-rotation-tests", Guid.NewGuid().ToString("N"));
@@ -187,11 +211,16 @@ public sealed class QuotaRotationTests
             });
             store.Write(a, Login("alpha"));
             store.Write(b, Login("beta"));
+            if (scenario == "subscription-expired-login")
+                store.Write(b, """{"tokens":{"account_id":"beta","access_token":"fixture.eyJleHAiOjF9.signature"}}"""u8);
+            if (scenario == "subscription-duplicate") store.Write(b, Login("alpha"));
             File.WriteAllBytes(layout.AuthJsonPath, Login("alpha"));
             void Mark() => File.WriteAllText(layout.ActiveProfilePath,
                 JsonSerializer.Serialize(new ActiveProfileState(a, DateTimeOffset.UtcNow)));
             Mark();
             var handler = new UsageHandler();
+            if (scenario == "subscription-free") handler.TargetPlan = "free";
+            if (scenario == "subscription-unknown") handler.TargetPlan = "unrecognized";
             using var http = new HttpClient(handler);
             var worker = new QuotaRotation();
             Task Poll() => UsageRefreshWorker.RefreshAsync(database, layout, service, files, http, default, worker);
@@ -202,6 +231,34 @@ public sealed class QuotaRotationTests
             Assert.Empty(RotationPolicy.Read(database, layout.CodexHome).Members);
             await Poll();
             Assert.False((await Set(a, a)).Ok);
+            if (scenario.StartsWith("subscription-"))
+            {
+                Task<DesktopBridgeResponse> SavePool(params string[] names) => server.HandleLineAsync(
+                    JsonSerializer.Serialize(new { id = "s", command = "setQuotaRotation",
+                        payload = new { names, minimumPercent = 15 } }), default);
+                Assert.True((await SavePool(a)).Ok);
+                Assert.Equal(a, Assert.Single(RotationPolicy.Read(database, layout.CodexHome).Members).Name);
+                if (scenario == "subscription-offline") handler.Offline = true;
+                if (scenario == "subscription-reauth") handler.Unauthorized = true;
+                if (scenario == "subscription-expired-login")
+                    Assert.NotEqual(ProfileReadiness.Ready, service.ListProfiles().Single(p => p.Name == b).Readiness);
+                await Poll();
+                Assert.Equal(0, processes.Commands);
+                if (scenario == "subscription-changed") store.Write(b, Login("replacement"));
+                var response = await server.HandleLineAsync("""{"id":"l","command":"getLimits"}""", default);
+                var limits = Assert.IsType<DesktopLimitDto[]>(response.Data);
+                var eligible = scenario is not ("subscription-free" or "subscription-unknown" or "subscription-changed");
+                Assert.Equal(eligible, limits.Single(x => x.Name == b).CanJoinRotation);
+                var accepted = eligible && scenario != "subscription-duplicate";
+                Assert.Equal(accepted, (await SavePool(a, b)).Ok);
+                Assert.Equal(accepted ? 2 : 1, RotationPolicy.Read(database, layout.CodexHome).Members.Length);
+                if (scenario == "subscription-only") handler.TargetPlan = "free";
+                await Poll();
+                Assert.Equal(a, service.ReadActiveProfile());
+                Assert.Equal(0, processes.Commands);
+                if (scenario == "subscription-only") Assert.False((await SavePool(a, b)).Ok);
+                return;
+            }
             if (scenario.StartsWith("threshold-"))
             {
                 Task<DesktopBridgeResponse> Save(object? minimumPercent) => server.HandleLineAsync(
@@ -328,18 +385,21 @@ public sealed class QuotaRotationTests
     private sealed class UsageHandler : HttpMessageHandler
     {
         public bool Offline;
+        public bool Unauthorized;
+        public string TargetPlan = "plus";
         public int Left, TargetLeft = 50;
         public Action? DuringFetch;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             if (Offline) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+            if (Unauthorized) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
             var id = request.Headers.GetValues("ChatGPT-Account-Id").Single();
             if (id == "alpha") DuringFetch?.Invoke();
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(JsonSerializer.Serialize(new
                 {
-                    plan_type = "plus",
+                    plan_type = id == "alpha" ? "plus" : TargetPlan,
                     rate_limit = new
                     {
                         primary_window = new { used_percent = 100 - (id == "alpha" ? Left : TargetLeft),

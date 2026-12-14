@@ -22,7 +22,7 @@ internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members, i
             try
             {
                 var value = JsonSerializer.Deserialize<RotationPolicy>(raw);
-                if (value is { Revision: var id, Members.Length: >= 2 and <= 256 } && id != Guid.Empty &&
+                if (value is { Revision: var id, Members.Length: >= 1 and <= 256 } && id != Guid.Empty &&
                     value.MinimumPercent is null or (>= 0 and <= 99) &&
                     value.Members.All(m => m is not null && !string.IsNullOrWhiteSpace(m.Name) &&
                         !string.IsNullOrWhiteSpace(m.Fingerprint)) &&
@@ -35,6 +35,11 @@ internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members, i
         return new(Guid.Empty, [], DefaultMinimumPercent);
     }
 
+    // Enrolment uses only the plan bound to this account. Credentials and fresh
+    // quota windows are checked independently at the point of switching.
+    internal static bool CanJoin(CodexUsageResult usage) =>
+        !string.IsNullOrWhiteSpace(usage.AccountFingerprint) && CodexUsageService.IsSubscriptionPlan(usage.PlanName);
+
     internal static void Save(SqliteAppDatabase db, CodexHomeLayout layout, AccountSwitcherService switcher,
         IFileSystem files, string[] names, int? minimumPercent)
     {
@@ -42,24 +47,23 @@ internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members, i
         if (names.Length == 0) { db.SetSetting(key, ""); return; }
         if (minimumPercent is < 0 or > 99)
             throw new ArgumentException("preferences.rotationRange");
-        if (names.Length is < 2 or > 256 || names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length)
+        if (names.Length > 256 || names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length)
             throw new ArgumentException("preferences.rotationInvalid");
 
-        var profiles = switcher.ListProfiles();
+        var profiles = switcher.ListProfiles().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        if (names.Any(name => !profiles.Contains(name))) throw new ArgumentException("preferences.rotationInvalid");
         var active = switcher.ReadActiveProfile();
         var credentials = new ProfileCredentialStore(layout, files);
         var cached = db.ReadLimits(layout.CodexHome, name =>
-            names.Contains(name) && profiles.Any(p => p.Name == name && p.Readiness == ProfileReadiness.Ready)
+            names.Contains(name)
                 ? UsageRefreshWorker.ReadCredentialVersion(name, layout, active, credentials, files) : "");
         var members = new List<RotationMember>();
         foreach (var name in names)
         {
-            if (!profiles.Any(p => p.Name == name && p.Readiness == ProfileReadiness.Ready) ||
-                !cached.TryGetValue(name, out var data) || !data.Success || data.Retryable ||
-                string.IsNullOrWhiteSpace(data.AccountFingerprint) ||
+            if (!cached.TryGetValue(name, out var data) || !CanJoin(data) ||
                 members.Any(m => m.Fingerprint == data.AccountFingerprint))
                 throw new ArgumentException("preferences.rotationInvalid");
-            members.Add(new(name, data.AccountFingerprint));
+            members.Add(new(name, data.AccountFingerprint!));
         }
         db.SetSetting(key, JsonSerializer.Serialize(new RotationPolicy(Guid.NewGuid(), members.ToArray(), minimumPercent)));
     }
@@ -78,8 +82,7 @@ internal sealed class QuotaRotation
 
     internal static bool? AtOrBelowMinimum(CodexUsageResult r, DateTimeOffset now, int minimumPercent)
     {
-        if (!r.Success || r.Retryable || r.HasUnrecognizedWindows ||
-            string.IsNullOrWhiteSpace(r.AccountFingerprint) ||
+        if (!RotationPolicy.CanJoin(r) || !r.Success || r.Retryable || r.HasUnrecognizedWindows ||
             r.FetchedAt is not { } t || t > now || now - t > TimeSpan.FromSeconds(90))
             return null;
         var windows = new[] { r.FiveHour, r.Weekly, r.Monthly }.OfType<CodexUsageWindow>().ToArray();
@@ -136,7 +139,7 @@ internal sealed class QuotaRotation
         {
             var home = layout.CodexHome;
             var policy = RotationPolicy.Read(db, home);
-            if (active is null || policy.Members.Length == 0 || switcher.HasPendingProfileLogin() ||
+            if (active is null || policy.Members.Length < 2 || switcher.HasPendingProfileLogin() ||
                 !string.Equals(db.GetSelectedCodexHome() ?? CodexHomeLocator.FindCodexHome(), home, StringComparison.OrdinalIgnoreCase) ||
                 !files.FileExists(layout.AuthJsonPath) || !files.FileExists(layout.ActiveProfilePath))
             { Reset(); return; }

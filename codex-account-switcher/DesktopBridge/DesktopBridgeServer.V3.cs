@@ -136,7 +136,7 @@ public sealed partial class DesktopBridgeServer
                     profile.HasAuthJson ? null : "Вход не сохранён.");
             return new DesktopLimitDto(profile.Name, profile.DisplayName, usage.Success,
                 usage.FiveHour, usage.Weekly, usage.FetchedAt, usage.Success ? null : usage.Message, usage.PlanName, usage.Banked,
-                usage.Monthly, usage.HasUnrecognizedWindows);
+                usage.Monthly, usage.HasUnrecognizedWindows, RotationPolicy.CanJoin(usage));
         }).ToArray();
     }
 
