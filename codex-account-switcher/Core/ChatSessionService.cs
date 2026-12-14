@@ -43,6 +43,7 @@ internal sealed record PendingChatObservation(ChatSessionService Service, ChatSe
 
 public interface IChatSessionService
 {
+    Task<bool> IsIdleForRotationAsync(CancellationToken cancellationToken) => Task.FromResult(false);
     Task<ChatSessionSnapshot> CaptureAsync(CancellationToken cancellationToken);
     Task<ChatContinuationOutcome> ContinueAsync(ChatSessionSnapshot snapshot, CancellationToken cancellationToken);
     ChatSessionSnapshot? ReadLatestForColdStart() => null;
@@ -132,10 +133,8 @@ public sealed class ChatSessionService : IChatSessionService
     internal void SaveMonitoredSnapshot(ChatSessionSnapshot snapshot) => Save(snapshot, coldStart: true);
     internal void SaveTransitionSnapshot(ChatSessionSnapshot snapshot) => Save(snapshot);
 
-    internal async Task<ChatSessionSnapshot> CollectAsync(CancellationToken cancellationToken)
+    private string? LatestThreadId()
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var capturedAt = DateTimeOffset.UtcNow;
         using var database = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = Path.Combine(_layout.CodexHome, "state_5.sqlite"),
@@ -144,7 +143,52 @@ public sealed class ChatSessionService : IChatSessionService
         database.Open();
         using var command = database.CreateCommand();
         command.CommandText = "SELECT id FROM threads WHERE archived=0 ORDER BY updated_at DESC LIMIT 1";
-        var caller = command.ExecuteScalar() as string;
+        return command.ExecuteScalar() as string;
+    }
+
+    private static Task<JsonObject> ListThreadsAsync(ICodexAppToolsClient client, string caller, string? cursor,
+        CancellationToken cancellationToken)
+    {
+        var arguments = new JsonObject
+        {
+            ["mode"] = "history", ["source"] = "codex", ["hostId"] = "local",
+            ["archived"] = false, ["limit"] = 50
+        };
+        if (cursor is not null) arguments["cursor"] = cursor;
+        return client.CallAsync(caller, "list_threads", arguments, cancellationToken);
+    }
+
+    public async Task<bool> IsIdleForRotationAsync(CancellationToken cancellationToken)
+    {
+        // Read live status without saving a chat snapshot or reading message bodies.
+        // A missing caller, truncated page or unknown status cannot prove idleness.
+        if (LatestThreadId() is not { } caller) return false;
+        var client = _client.ForDesktopOperation();
+        var cursors = new HashSet<string>();
+        var includesCaller = false;
+        string? cursor = null;
+        do
+        {
+            var page = await ListThreadsAsync(client, caller, cursor, cancellationToken);
+            if (page["threads"] is not JsonArray threads) return false;
+            foreach (var item in threads)
+            {
+                if (item is not JsonObject thread || Text(thread["kind"]) != "codex" ||
+                    Text(thread["hostId"]) != "local" || Text(thread["id"]) is not { } id ||
+                    Text(thread["status"]) is not ("idle" or "notLoaded")) return false;
+                includesCaller |= id == caller;
+            }
+            cursor = Text(page["nextCursor"]);
+            if (page["nextCursor"] is not null && (string.IsNullOrEmpty(cursor) || !cursors.Add(cursor))) return false;
+        } while (cursor is not null);
+        return includesCaller;
+    }
+
+    internal async Task<ChatSessionSnapshot> CollectAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var capturedAt = DateTimeOffset.UtcNow;
+        var caller = LatestThreadId();
         if (caller is null)
         {
             _inactiveTurns.Clear();
@@ -162,14 +206,7 @@ public sealed class ChatSessionService : IChatSessionService
         do
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var arguments = new JsonObject
-            {
-                ["mode"] = "history", ["source"] = "codex", ["hostId"] = "local",
-                ["archived"] = false, ["limit"] = 50
-            };
-            // Optional cursors must be omitted on the first page: Codex rejects JSON null.
-            if (cursor is not null) arguments["cursor"] = cursor;
-            var page = await client.CallAsync(caller, "list_threads", arguments, cancellationToken);
+            var page = await ListThreadsAsync(client, caller, cursor, cancellationToken);
             if (page["threads"] is not JsonArray threads) throw new IOException("Codex вернул неподдерживаемый список чатов.");
             var localThreads = threads.OfType<JsonObject>().Where(thread =>
                 Text(thread["kind"]) == "codex" && Text(thread["hostId"]) == "local" &&

@@ -85,7 +85,7 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
           }} />
         </SettingRow>
       </SettingGroup>
-      <RotationSettings key={JSON.stringify([data.diagnostics.codexHome, settings.rotationProfiles])}
+      <RotationSettings key={JSON.stringify([data.diagnostics.codexHome, settings.rotationProfiles, settings.rotationMinimumPercent, settings.rotationLegacy])}
         data={data} actions={actions} updateSettings={updateSettings} t={t} />
     </>}
     {tab === 'storage' && <>
@@ -127,12 +127,18 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
 function RotationSettings({ data, t, actions, updateSettings }: Pick<Props, 'data' | 't' | 'actions' | 'updateSettings'>) {
   const saved = data.settings.rotationProfiles ?? []
   const [selected, setSelected] = useState(saved)
+  const [minimum, setMinimum] = useState(String(data.settings.rotationMinimumPercent ?? 10))
+  const valid = /^\d{1,2}$/.test(minimum)
+  const hint = useId()
   const disabled = actions.busy || data.settings.pendingProfileLogin || !data.diagnostics.codexHome
   const ordered = selected.filter(id => data.profiles.some(p => p.name === id))
   async function apply(names: string[]) {
-    if (await actions.run('setQuotaRotation', { names }, t('preferences.rotationSaved'))) {
+    if (names.length && !valid) return
+    const minimumPercent = names.length ? Number(minimum) : 10
+    const payload = names.length ? { names, minimumPercent } : { names }
+    if (await actions.run('setQuotaRotation', payload, t('preferences.rotationSaved'))) {
       setSelected(names)
-      updateSettings({ rotationProfiles: names })
+      updateSettings({ rotationProfiles: names, rotationMinimumPercent: minimumPercent, rotationLegacy: false })
     }
   }
   return <SettingGroup title={t('preferences.rotation')}>
@@ -141,6 +147,18 @@ function RotationSettings({ data, t, actions, updateSettings }: Pick<Props, 'dat
         {t('preferences.rotationOff')}
       </button>}
     </SettingRow>
+    <SettingRow title={t('preferences.rotationMinimum')}
+      description={data.settings.rotationLegacy ? t('preferences.rotationLegacy') : t('preferences.rotationWindows')}>
+      <div className="number-unit">
+        <input type="number" aria-label={t('preferences.rotationMinimum')} aria-describedby={hint}
+          min={0} max={99} step={1} value={minimum} required autoComplete="off" disabled={disabled}
+          aria-invalid={!valid} onChange={event => setMinimum(event.target.value)} />
+        <span>%</span>
+      </div>
+    </SettingRow>
+    <p id={hint} role={valid ? undefined : 'alert'} className="rotation-hint">
+      {valid ? t('preferences.rotationExample', { percent: Number(minimum) }) : t('preferences.rotationRange')}
+    </p>
     {data.profiles.map(p => {
       const index = ordered.indexOf(p.name)
       return <SettingRow key={p.name} title={p.displayName}>
@@ -151,7 +169,7 @@ function RotationSettings({ data, t, actions, updateSettings }: Pick<Props, 'dat
       </SettingRow>
     })}
     <div className="settings-footer"><button className="button button--primary"
-      disabled={disabled || ordered.length < 2 || ordered.length > 256}
+      disabled={disabled || !valid || ordered.length < 2 || ordered.length > 256}
       onClick={() => void apply(ordered)}>{t('preferences.rotationSave')}</button></div>
   </SettingGroup>
 }

@@ -453,8 +453,13 @@
   },
   "preferences": {
     "rotation": "Profile rotation",
-    "rotationRule": "Prepare the next sign-in after Codex exits",
-    "rotationHelp": "Select at least two authorized accounts in the order you want and refresh their usage before saving. The worker must confirm an exhausted limit before and after exit. It never closes Codex or resumes a task.",
+    "rotationRule": "Switch automatically based on remaining quota",
+    "rotationHelp": "Refresh usage, then select at least two authorized accounts in order. Codex restarts when idle. Tasks or an unknown status defer switching. A closed app stays closed.",
+    "rotationMinimum": "Minimum remaining quota",
+    "rotationWindows": "Use the lowest reported 5-hour, weekly or monthly percentage for each account. Set 0 to switch only when exhausted.",
+    "rotationLegacy": "Exit-only rotation is still active. Save to use the minimum and allow idle Codex restarts.",
+    "rotationExample": "When the current account is at or below {{percent}}%, switch to the first account above {{percent}}%. Stay signed in if none qualify.",
+    "rotationRange": "Enter a whole number from 0 to 99.",
     "rotationOff": "Disable rotation",
     "rotationSave": "Save and enable rotation",
     "rotationSaved": "Rotation settings saved",
@@ -564,8 +569,8 @@
     "snooze": "Snooze",
     "welcome": "Welcome to codex-switch-NXT",
     "changes": "New in codex-switch-NXT {{version}}",
-    "intro": "Choose authorized profiles in Settings → Chats → Profile rotation. After you exit Codex the app can prepare a sign-in for separate work. Rotation is off by default.",
-    "highlights": "Choose authorized profiles in Settings → Chats → Profile rotation. After you exit Codex the app can prepare a sign-in for separate work. Rotation is off by default."
+    "intro": "Set a minimum remaining quota in Settings → Chats → Profile rotation. At that minimum, idle Codex switches to the next account above it.",
+    "highlights": "Set a minimum remaining quota in Settings → Chats → Profile rotation. At that minimum, idle Codex switches to the next account above it."
   },
   "backendTransport": {
     "disposed": "Desktop backend is disposed.",
@@ -717,7 +722,7 @@
     "welcome": "Welcome to codex-switch-NXT",
     "upgrade": "Update codex-switch-NXT",
     "about": "Quit Svichka from the tray first. Both apps share local profiles. Use a separate installation folder.",
-    "changes": "Choose authorized profiles in Settings → Chats → Profile rotation. After you exit Codex the app can prepare a sign-in for separate work. Rotation is off by default.",
+    "changes": "Set a minimum remaining quota in Settings → Chats → Profile rotation. At that minimum, idle Codex switches to the next account above it.",
     "shortcuts": "Choose shortcuts",
     "desktop": "On the desktop",
     "startMenu": "In the Start menu",

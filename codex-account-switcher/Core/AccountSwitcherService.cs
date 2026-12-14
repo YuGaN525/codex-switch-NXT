@@ -137,6 +137,27 @@ public sealed partial class AccountSwitcherService
 
     internal bool IsCodexRunning() => _processService.FindRunningCodexProcesses().Count != 0;
 
+    internal async Task<CodexDesktopInstance?> IdleDesktopForRotationAsync(CancellationToken token)
+    {
+        if (_chatSessions is null || _processService is not IRotationProcessService processes ||
+            processes.FindRotationDesktop() is not { } desktop) return null;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(8));
+        return await _chatSessions.IsIdleForRotationAsync(timeout.Token) ? desktop : null;
+    }
+
+    private bool RotationStillValid(RotationPlan plan)
+    {
+        if (DateTimeOffset.UtcNow >= plan.ValidUntil || HasPendingProfileLogin() ||
+            !_fileSystem.FileExists(_layout.ActiveProfilePath) ||
+            _fileSystem.ReadAllText(_layout.ActiveProfilePath) != plan.Marker) return false;
+        // Do not fall back to a stored profile when the user just signed out.
+        var live = ReadOptionalFile(_layout.AuthJsonPath);
+        if (live is null) return false;
+        try { return Convert.ToHexString(SHA256.HashData(live)) == plan.SourceVersion && ProfileAuthentication.CanOpen(live); }
+        finally { CryptographicOperations.ZeroMemory(live); }
+    }
+
     internal async Task<SwitchResult> SwitchToAsync(string profileName, CancellationToken cancellationToken,
         Action<SwitchStatus>? report, RotationPlan? rotation = null)
     {
@@ -153,7 +174,7 @@ public sealed partial class AccountSwitcherService
             return new SwitchResult(false, null, activeProfileError, null);
         }
         if (rotation != null && (previousProfile != rotation.Source || profile.Name != rotation.Target ||
-            rotation.Source == rotation.Target || IsCodexRunning())) return ProfileBusy;
+            rotation.Source == rotation.Target || (rotation.Desktop is null && IsCodexRunning()))) return ProfileBusy;
         var sameProfile = string.Equals(previousProfile, profile.Name, StringComparison.OrdinalIgnoreCase);
         byte[]? savedTarget = null;
         if (!sameProfile || !_fileSystem.FileExists(_layout.AuthJsonPath))
@@ -177,6 +198,7 @@ public sealed partial class AccountSwitcherService
         var markerWriteAttempted = false;
         string? backupDirectory = null;
         var stopped = false;
+        var reopen = rotation is null || rotation.Desktop is not null;
         var launchAttempted = false;
         ComposerDrafts? drafts = null;
         bool draftCheckFailed = false;
@@ -209,8 +231,8 @@ public sealed partial class AccountSwitcherService
             var wasOpen = _processService is WindowsCodexProcessService
                 ? desktopProcess is not null
                 : _processService.FindRunningCodexProcesses().Count > 0;
-            if (rotation != null && wasOpen) return ProfileBusy;
-            if (_chatSessions is not null && wasOpen)
+            if (rotation != null && wasOpen != (rotation.Desktop is not null)) return ProfileBusy;
+            if (rotation is null && _chatSessions is not null && wasOpen)
             {
                 var workerDatabase = _useChatCaptureWorker ? _profileStore as SqliteAppDatabase : null;
                 try
@@ -242,6 +264,14 @@ public sealed partial class AccountSwitcherService
             {
                 if (rotation is null)
                     await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
+                else if (rotation.Desktop is { } expected)
+                {
+                    if (_processService is not IRotationProcessService processes ||
+                        processes.FindRotationDesktop() != expected || !RotationStillValid(rotation) ||
+                        Convert.ToHexString(SHA256.HashData(savedTarget!)) != rotation.TargetVersion ||
+                        !await processes.TryCloseForRotationAsync(expected, TimeSpan.FromSeconds(12), cancellationToken))
+                        return ProfileBusy;
+                }
                 else if (IsCodexRunning()) return ProfileBusy;
             }
             catch (TimeoutException) when (wasOpen)
@@ -280,7 +310,7 @@ public sealed partial class AccountSwitcherService
                 Encoding.UTF8.GetString(previousMarker) != rotation.Marker ||
                 Convert.ToHexString(SHA256.HashData(previousAuth!)) != rotation.SourceVersion ||
                 Convert.ToHexString(SHA256.HashData(targetBytes)) != rotation.TargetVersion))
-                return ProfileBusy;
+                throw new InvalidOperationException("The sign-in changed during rotation.");
             if (!ProfileAuthentication.CanOpen(targetBytes))
                 throw new InvalidDataException("Вход профиля не прошёл проверку. Войди в профиль заново.");
             if (!string.IsNullOrWhiteSpace(previousProfile) && hasUsableLiveAuth)
@@ -297,22 +327,8 @@ public sealed partial class AccountSwitcherService
                 previousSidebar = NormalizeSidebar(previousAuth, targetBytes, backupDirectory, transferUnread);
                 rendererChanges = TransferSqliteRenderer(previousAuth, targetBytes, backupDirectory, transferUnread);
             }
-            else
-            {
-                // Read the live file directly. The normal usage reader falls back
-                // to a saved profile when the user has just signed out.
-                if (IsCodexRunning() || HasPendingProfileLogin() ||
-                    !_fileSystem.FileExists(_layout.ActiveProfilePath) ||
-                    _fileSystem.ReadAllText(_layout.ActiveProfilePath) != rotation.Marker)
-                    return ProfileBusy;
-                var latest = ReadOptionalFile(_layout.AuthJsonPath);
-                if (latest is null) return ProfileBusy;
-                try
-                {
-                    if (!CryptographicOperations.FixedTimeEquals(latest, previousAuth!)) return ProfileBusy;
-                }
-                finally { CryptographicOperations.ZeroMemory(latest); }
-            }
+            else if (IsCodexRunning() || !RotationStillValid(rotation))
+                throw new InvalidOperationException("The desktop or sign-in changed during rotation.");
             if (!ReferenceEquals(previousAuth, targetBytes))
             {
                 authWriteAttempted = true;
@@ -325,9 +341,9 @@ public sealed partial class AccountSwitcherService
                 WriteActiveProfile(profile.Name);
             }
             _chatSessions?.InvalidateColdStart();
-            // Prepare the next independent launch. Never open a window, transfer
-            // drafts or resume an earlier turn on behalf of another account.
-            if (rotation != null)
+            // Restore only an idle desktop that we closed. Rotation never transfers
+            // drafts, sends continuation messages or opens an already closed app.
+            if (!reopen)
                 return new SwitchResult(true, profile.Name, "Profile ready for the next launch.", backupDirectory);
             RecoverDrafts(running: false);
             launchAttempted = true;
@@ -401,7 +417,7 @@ public sealed partial class AccountSwitcherService
         {
             if (ex is CodexUnverifiedWindowException)
                 return new SwitchResult(false, ReadActiveProfile(), ex.Message, backupDirectory, "separateWindow");
-            if (launchAttempted && !await StopFailedLaunchAsync())
+            if (launchAttempted && (rotation is null ? !await StopFailedLaunchAsync() : IsCodexRunning()))
                 return new SwitchResult(false, ReadActiveProfile(), $"Вход переключён на «{profile.DisplayName}», но Codex не открыл окно. Не удалось остановить оставшийся процесс для отката. {ex.Message}", backupDirectory);
 
             var rollbackErrors = new List<string>();
@@ -414,7 +430,7 @@ public sealed partial class AccountSwitcherService
                 if (rendererChanges is { Length: > 0 })
                     TryRollback("боковая панель SQLite", () => new SqliteRendererState(_layout.CodexHome).Rollback(rendererChanges), rollbackErrors);
                 RecoverDrafts(running: false);
-                if (rollbackErrors.Count == 0 && rotation is null)
+                if (rollbackErrors.Count == 0 && reopen && (rotation is null || !IsCodexRunning()))
                 {
                     try
                     {

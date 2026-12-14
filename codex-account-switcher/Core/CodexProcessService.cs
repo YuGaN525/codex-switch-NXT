@@ -15,13 +15,19 @@ public interface ICodexProcessService
     Task ConfirmFailedLaunchStoppedAsync(TimeSpan timeout, CancellationToken token) => StopCodexAsync(timeout, token);
 }
 
+internal interface IRotationProcessService
+{
+    CodexDesktopInstance? FindRotationDesktop();
+    Task<bool> TryCloseForRotationAsync(CodexDesktopInstance desktop, TimeSpan timeout, CancellationToken token);
+}
+
 internal sealed class CodexUnverifiedWindowException() : InvalidOperationException(
     "Обнаружен другой экземпляр Codex. Он продолжает работу. Операция остановлена.");
 
 internal enum CodexLaunchRoute { Alias, Activation, Retry }
 internal enum CodexLaunchStatus { Ready, Unavailable, Rejected, Suspended, Pending, Missing, SeparateWindow }
 
-public sealed class WindowsCodexProcessService : ICodexProcessService
+public sealed class WindowsCodexProcessService : ICodexProcessService, IRotationProcessService
 {
     private static readonly TimeSpan StartupRecoveryTimeout = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan StopRetryInterval = TimeSpan.FromMilliseconds(750);
@@ -87,6 +93,34 @@ public sealed class WindowsCodexProcessService : ICodexProcessService
                 HasOpenWindow = _controller.FindDesktopWindow(process, requireResponsive: true, restoreMinimized: false) != 0
             })
             .ToArray();
+    }
+
+    CodexDesktopInstance? IRotationProcessService.FindRotationDesktop() =>
+        WindowsCodexDesktopProbe.FindOpenProcess(requireUnique: true);
+
+    // Background rotation may ask the verified idle window to close once. Never
+    // escalate to the manual switcher's process termination path on timeout.
+    async Task<bool> IRotationProcessService.TryCloseForRotationAsync(CodexDesktopInstance desktop,
+        TimeSpan timeout, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var roots = CodexProcessLocator.FindTopLevelStoreCodexProcesses(_inventory.Capture());
+        if (roots.Count != 1 || !CodexProcessLocator.IsDesktopProcess(roots[0]) ||
+            roots[0].ProcessId != desktop.ProcessId || roots[0].StartedUtc != desktop.StartedUtc ||
+            !_controller.TryCloseMainWindow(roots[0])) return false;
+        var timer = Stopwatch.StartNew();
+        TimeSpan? emptySince = null;
+        while (timer.Elapsed < timeout)
+        {
+            if (CodexProcessLocator.FindStoreCodexProcesses(_inventory.Capture()).Count == 0)
+            {
+                emptySince ??= timer.Elapsed;
+                if (timer.Elapsed - emptySince.Value >= _exitQuietPeriod) return true;
+            }
+            else if (emptySince != null) return false;
+            await DelayPollAsync(token);
+        }
+        return false;
     }
 
     public async Task StopCodexAsync(TimeSpan timeout, CancellationToken cancellationToken)

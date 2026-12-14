@@ -8,6 +8,44 @@ namespace CodexAccountSwitcher.Tests;
 
 public sealed class ChatSessionServiceTests
 {
+    [Theory]
+    [InlineData("active", false)]
+    [InlineData("unknown", false)]
+    [InlineData("idle", true)]
+    [InlineData("notLoaded", true)]
+    public async Task RotationRequiresLiveIdleStatusOnEveryPage(string status, bool idle)
+    {
+        var root = Directory.CreateTempSubdirectory("nxt-idle-");
+        try
+        {
+            using (var db = new Microsoft.Data.Sqlite.SqliteConnection("Pooling=False;Data Source=" + Path.Combine(root.FullName, "state_5.sqlite")))
+            {
+                db.Open();
+                using var sql = db.CreateCommand();
+                sql.CommandText = "CREATE TABLE threads(id,archived,updated_at); INSERT INTO threads VALUES('caller',0,1)";
+                sql.ExecuteNonQuery();
+            }
+            var calls = 0;
+            var client = new ContinuationClient((caller, tool, _) =>
+            {
+                Assert.Equal("caller", caller);
+                Assert.Equal("list_threads", tool);
+                var first = ++calls == 1;
+                return Task.FromResult(JsonSerializer.SerializeToNode(new
+                {
+                    threads = new[] { new { kind = "codex", hostId = "local", id = first ? caller : "second",
+                        status = first ? "idle" : status } },
+                    nextCursor = first ? "more" : null
+                })!.AsObject());
+            });
+            var service = new ChatSessionService(CodexHomeLayout.FromHome(root.FullName), client);
+            Assert.Equal(idle, await service.IsIdleForRotationAsync(default));
+            Assert.Equal(2, calls);
+            Assert.Null(service.ReadSnapshot());
+        }
+        finally { root.Delete(true); }
+    }
+
     [Fact]
     public async Task CaptureScansAllPagesAndKeepsUnloadedErrorsAndWaitingFlags()
     {

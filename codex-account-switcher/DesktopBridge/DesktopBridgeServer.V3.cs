@@ -144,7 +144,8 @@ public sealed partial class DesktopBridgeServer
         CancellationToken cancellationToken)
     {
         using var httpClient = _httpClientFactory();
-        await UsageRefreshWorker.RefreshAsync(_database, layout, switcher, _fileSystem, httpClient, cancellationToken);
+        await UsageRefreshWorker.RefreshAsync(_database, layout, switcher, _fileSystem, httpClient, cancellationToken,
+            new QuotaRotation());
         return CreateCachedLimits(layout, switcher);
     }
 

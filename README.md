@@ -1,10 +1,10 @@
 # codex-switch-NXT
 
-Windows 上的 Codex 多账号管理工具。可以查看各账号的剩余额度，手动切换登录，也可以在退出 Codex 后为下一项独立工作准备另一个已授权账号。
+Windows 上的 Codex 多账号管理工具。查看各账号的剩余额度，手动切换登录，或设置最低剩余额度，自动切换到轮换池中高于最低值的下一个账号。
 
 **Windows 10 / 11** · **中文 / English / Русский** · [MIT 许可证](LICENSE) · [问题反馈](https://github.com/YuGaN525/codex-switch-NXT/issues)
 
-**[下载 Windows x64 安装包 · v4.1.1](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.1/codex-switch-NXT-4.1.1-x64-Setup.exe)** · [校验文件](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.1/SHA256SUMS.txt) · [版本记录](https://github.com/YuGaN525/codex-switch-NXT/releases)
+**[下载 Windows x64 安装包 · v4.1.2](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.2/codex-switch-NXT-4.1.2-x64-Setup.exe)** · [校验文件](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.2/SHA256SUMS.txt) · [版本记录](https://github.com/YuGaN525/codex-switch-NXT/releases)
 
 ## 安装
 
@@ -12,7 +12,7 @@ Windows 上的 Codex 多账号管理工具。可以查看各账号的剩余额�
 2. 下载上面的安装程序和校验文件。此版本未使用 Windows Authenticode 签名。可以在下载目录运行以下命令，对照 `SHA256SUMS.txt` 检查文件完整性。
 
    ```powershell
-   Get-FileHash .\codex-switch-NXT-4.1.1-x64-Setup.exe -Algorithm SHA256
+   Get-FileHash .\codex-switch-NXT-4.1.2-x64-Setup.exe -Algorithm SHA256
    ```
 
 3. 运行安装程序，保留默认的独立安装目录。安装完成后从开始菜单打开 **codex-switch-NXT**。已包含运行环境，无需单独安装 .NET 或 Node.js。
@@ -26,23 +26,29 @@ NXT 拥有独立的安装目录、卸载标识和开机启动设置。内置更�
 轮换默认关闭。使用自己的账号或已获得授权的账号，遵守适用的[服务条款](https://openai.com/policies/terms-of-use/)和组织权限。各账号的额度与访问范围保持独立。请勿使用此功能规避限制。
 
 1. 在应用中添加账号，完成登录并刷新各账号的额度。
-2. 进入 **设置 → 聊天 → 账号轮换**。按期望的顺序勾选至少两个不同的账号，序号代表轮换顺序。
-3. 点击 **保存并启用轮换**。保留 NXT 后台进程，允许它在 Codex 运行时读取额度。
-4. 完成本次工作，正常退出 Codex。后台确认满足条件后会准备下一次登录。下次打开 Codex 前请核对当前账号及工作区。
-5. 随时可在同一页面点击 **停用轮换**。变更账号、登录身份或 Codex Home 后，请重新检查所选列表。
+2. 进入 **设置 → 聊天 → 账号轮换**。按期望顺序勾选至少两个不同的账号，包含希望自动切出的当前账号。序号代表轮换顺序。
+3. 填写 **最低剩余额度**，范围为 0–99 的整数，新配置预填 10%。设为 0% 时仅在额度耗尽后触发。
+4. 点击 **保存并启用轮换**，让 NXT 保持运行。修改最低值或顺序后也要保存。要关闭此功能，点击 **停用轮换**。
+
+> 从 v4.1.1 升级时，已启用的名单仍按原来的退出后切换规则运行。请检查最低值并重新保存，允许 NXT 在 Codex 空闲时重启它。
 
 ### 触发规则
 
+每个账号取本次返回的 5 小时、每周、每月额度中**最低的剩余百分比**，按原始数值比较。当前账号的剩余额度 **≤ 最低值** 时，从它的下一位开始按顺序检查，到列表末尾后从头继续。目标账号的各项剩余额度都必须 **> 最低值**。
+
+例如，最低值为 **15%**，轮换顺序为 A → B → C。A 的 5 小时额度剩余 40%，周额度剩余 15%，达到切换条件。B 也只剩 15%，因此跳过。如果 C 各项都剩余 16% 或更多，就切换到 C。
+
 | 情况 | 行为 |
 | --- | --- |
-| Codex 正在运行 | 记录已耗尽的有效额度读数，保留当前账号和窗口 |
-| 检测到 Codex 已退出 | 在 8 分钟内再次确认同一账号的 5 小时、周或月额度中至少一项为零，才按序检查候选账号 |
-| 候选账号不可用 | 跳过未授权、身份不符、登录异常、额度用尽或读数不完整的账号，到达列表末尾后从头检查 |
+| Codex 已关闭 | 更新登录并保持关闭，下次启动使用新账号 |
+| Codex 正在运行且可确认空闲 | 请求正常关闭窗口，确认原进程退出后备份、切换并重新打开 Codex |
+| 有任务在运行、等待确认、无法确认空闲，或窗口拒绝关闭 | 暂缓切换，不强制结束原进程 |
+| 当前账号不在池内、账号身份变更或正在添加账号 | 保留原登录，检查登录身份和名单 |
+| 候选账号不可用 | 跳过身份不符、登录异常、额度不足或读数不完整的账号。没有符合条件的账号时保持原登录 |
 | 网络错误、HTTP 429、读数超过 90 秒或重置时间已过 | 不使用旧缓存作出切换决定 |
-| 全部候选都不可用，或正在添加账号 | 保留原登录 |
-| 已尝试切换 | 进入 10 分钟冷却。后台持续关闭期间不重复切换 |
+| 已尝试切换但未成功 | 等待 10 分钟再尝试，避免反复打扰 |
 
-常规后台刷新间隔约为 5 分钟。启动 NXT 时 Codex 已关闭、退出前未采到耗尽状态、或退出后立刻重新打开 Codex，都可能让本次轮换跳过。轮换不会强制退出或启动 Codex，不会发送续接消息，也不会主动搬移草稿或侧边栏。手动切换仍使用上游的独立流程。
+启用最低值规则后，轮换池约每分钟检查一次，所有账号约每 5 分钟刷新一次。保存设置或手动刷新额度也会触发检查。切换取决于最近一次有效读数，可能有延迟。自动轮换不会跨账号发送续接消息或主动搬移草稿和侧边栏。请在开始新工作前核对当前账号和工作区。
 
 ## 数据和隐私
 
@@ -82,4 +88,4 @@ pnpm --dir desktop exec electron-vite build
 
 Download the [Windows x64 installer and SHA-256 checksum](https://github.com/YuGaN525/codex-switch-NXT/releases/latest). This build is unsigned. Exit Svichka from the tray before starting NXT. They use separate install folders but share account data.
 
-codex-switch-NXT is an MIT-licensed Windows fork of Svichka. Under **Settings → Chats → Profile rotation**, select authorized profiles in order and save. Rotation is off by default. The worker needs a fresh exhausted reading both before and after a natural Codex exit. It prepares a sign-in for independent work without stopping or launching Codex or replaying a turn.
+codex-switch-NXT is an MIT-licensed Windows fork of Svichka. Under **Settings → Chats → Profile rotation**, select at least two authorized accounts in order, set a minimum (0–99%) and save. Rotation is off by default. When any current quota reaches or falls below the minimum, NXT selects the next account with every reported quota strictly above it. It restarts an idle desktop, waits if activity is unknown or ongoing and leaves a closed app closed. It never replays tasks across accounts. Save existing v4.1.1 settings again to enable this behavior.

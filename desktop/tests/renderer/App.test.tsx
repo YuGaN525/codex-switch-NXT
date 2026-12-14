@@ -66,8 +66,23 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Second' }))
     expect(save).toBeDisabled()
     fireEvent.click(screen.getByRole('switch', { name: 'Fixture' }))
+    const minimum = screen.getByRole('spinbutton', { name: 'Minimum remaining quota' })
+    expect(minimum).toHaveValue(10)
+    for (const value of ['', '100', '-1', '4.5']) {
+      fireEvent.change(minimum, { target: { value } })
+      expect(save).toBeDisabled()
+      expect(minimum).toHaveAttribute('aria-invalid', 'true')
+    }
+    for (const value of ['0', '99', '15']) {
+      fireEvent.change(minimum, { target: { value } })
+      expect(save).toBeEnabled()
+    }
+    expect(screen.getByText(/first account above 15%/)).toBeInTheDocument()
     fireEvent.click(save)
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith('setQuotaRotation', { names: ['second', 'existing'] }))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('setQuotaRotation', { names: ['second', 'existing'], minimumPercent: 15 }))
+    await screen.findByRole('button', { name: 'Disable rotation' })
+    expect(screen.getByRole('spinbutton', { name: 'Minimum remaining quota' })).toHaveValue(15)
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Minimum remaining quota' }), { target: { value: '' } })
     fireEvent.click(await screen.findByRole('button', { name: 'Disable rotation' }))
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('setQuotaRotation', { names: [] }))
   })

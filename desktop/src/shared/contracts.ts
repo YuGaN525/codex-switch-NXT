@@ -191,6 +191,8 @@ export interface BootstrapData {
     windowBehavior?: WindowBehavior
     continueActiveChats?: boolean
     rotationProfiles?: string[]
+    rotationMinimumPercent?: number
+    rotationLegacy?: boolean
     realtimeChats?: boolean
     pendingProfileLogin?: boolean
     backupDays?: number

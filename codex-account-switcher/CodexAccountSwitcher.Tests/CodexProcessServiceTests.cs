@@ -54,6 +54,22 @@ public sealed class CodexProcessServiceTests
     }
 
     [Fact]
+    public async Task RotationNeverKillsProcessesOrClosesAReusedPid()
+    {
+        var now = DateTime.UtcNow;
+        var inventory = new MutableProcessInventory([CurrentTopology()[0] with { StartedUtc = now }]);
+        var controller = new RecordingProcessController(inventory);
+        IRotationProcessService service = new WindowsCodexProcessService(inventory, controller,
+            new RecordingCodexAppLauncher(), gracefulCloseDelay: TimeSpan.Zero, pollDelay: TimeSpan.FromMilliseconds(2));
+        var timeout = TimeSpan.FromMilliseconds(25);
+        Assert.False(await service.TryCloseForRotationAsync(new(100, now.AddDays(-1)), timeout, default));
+        Assert.Empty(controller.Operations);
+        Assert.False(await service.TryCloseForRotationAsync(new(100, now), timeout, default));
+        Assert.Equal(["close:100"], controller.Operations);
+        Assert.Single(inventory.Capture());
+    }
+
+    [Fact]
     public async Task StopClosesStoreRootThenKillsOnlyRemainingStoreTree()
     {
         var inventory = new MutableProcessInventory(CurrentTopology());

@@ -1,6 +1,6 @@
 {
   "name": "codex-switch-nxt",
-  "version": "4.1.1",
+  "version": "4.1.2",
   "description": "Codex profiles and usage limits for Windows",
   "author": "YuGaN525",
   "main": "out/main/index.js",

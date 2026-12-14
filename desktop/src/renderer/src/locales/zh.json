@@ -453,8 +453,13 @@
   },
   "preferences": {
     "rotation": "账号轮换",
-    "rotationRule": "退出 Codex 后为下一次启动选择账号",
-    "rotationHelp": "按勾选顺序选择至少两个可独立使用的已授权账号，刷新额度后保存。仅当后台在退出前后都确认当前额度用尽时，才会选择下一个可用账号。不会关闭窗口或续接任务。",
+    "rotationRule": "按剩余额度自动切换",
+    "rotationHelp": "刷新额度后，按顺序勾选至少两个已授权账号组成轮换池。Codex 空闲时会自动重启，任务运行中或状态不明时会等待。已关闭的 Codex 会保持关闭。",
+    "rotationMinimum": "最低剩余额度",
+    "rotationWindows": "取各账号 5 小时、每周、每月额度中已返回的最低剩余百分比。设为 0 表示用尽时切换。",
+    "rotationLegacy": "目前沿用旧规则，仅在退出后切换。保存后会启用最低值规则，并允许重启空闲的 Codex。",
+    "rotationExample": "当前账号 ≤ {{percent}}% 时，按顺序切换到首个 > {{percent}}% 的账号。没有符合条件的账号时保持当前登录。",
+    "rotationRange": "请输入 0 到 99 之间的整数。",
     "rotationOff": "停用轮换",
     "rotationSave": "保存并启用轮换",
     "rotationSaved": "已保存账号轮换设置",
@@ -564,8 +569,8 @@
     "snooze": "稍后提醒",
     "welcome": "欢迎使用 codex-switch-NXT",
     "changes": "codex-switch-NXT {{version}} 更新内容",
-    "intro": "在“设置 → 聊天 → 账号轮换”中选择已授权的账号。退出 Codex 后，后台可以为下一次独立工作准备登录。轮换默认关闭。",
-    "highlights": "在“设置 → 聊天 → 账号轮换”中选择已授权的账号。退出 Codex 后，后台可以为下一次独立工作准备登录。轮换默认关闭。"
+    "intro": "在“设置 → 聊天 → 账号轮换”设置最低剩余额度。达到最低值后，空闲时自动切换到轮换池中高于该值的账号。",
+    "highlights": "在“设置 → 聊天 → 账号轮换”设置最低剩余额度。达到最低值后，空闲时自动切换到轮换池中高于该值的账号。"
   },
   "backendTransport": {
     "disposed": "后台进程连接已关闭。",
@@ -717,7 +722,7 @@
     "welcome": "欢迎使用 codex-switch-NXT",
     "upgrade": "更新 codex-switch-NXT",
     "about": "安装前请从托盘退出 Svichka。两个程序共用本地账号配置，请保留独立安装目录。",
-    "changes": "在“设置 → 聊天 → 账号轮换”中选择已授权的账号。退出 Codex 后，后台可以为下一次独立工作准备登录。轮换默认关闭。",
+    "changes": "在“设置 → 聊天 → 账号轮换”设置最低剩余额度。达到最低值后，空闲时自动切换到轮换池中高于该值的账号。",
     "shortcuts": "选择快捷方式",
     "desktop": "桌面",
     "startMenu": "开始菜单",

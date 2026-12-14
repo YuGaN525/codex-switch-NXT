@@ -13,6 +13,7 @@ internal static class UsageRefreshWorker
         };
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
         var nextDue = DateTimeOffset.MinValue;
+        var nextPoolCheck = DateTimeOffset.MinValue;
         var rotation = new QuotaRotation();
         string? lastRequest = null;
         do
@@ -20,7 +21,8 @@ internal static class UsageRefreshWorker
             try
             {
                 var requested = database.GetSetting("usageRefreshRequested");
-                if (DateTimeOffset.UtcNow < nextDue && requested == lastRequest)
+                var poolOnly = DateTimeOffset.UtcNow < nextDue && requested == lastRequest;
+                if (poolOnly && DateTimeOffset.UtcNow < nextPoolCheck)
                     continue;
 
                 var home = database.GetSelectedCodexHome() ?? CodexHomeLocator.FindCodexHome();
@@ -29,11 +31,12 @@ internal static class UsageRefreshWorker
                     var layout = CodexHomeLayout.FromHome(home);
                     var files = new RealFileSystem();
                     var switcher = AccountSwitcherService.CreateDefault(layout, database);
-                    await RefreshAsync(database, layout, switcher, files, client, cancellationToken, rotation);
+                    await RefreshAsync(database, layout, switcher, files, client, cancellationToken, rotation, poolOnly);
                 }
                 else rotation.Reset();
                 lastRequest = requested;
-                nextDue = DateTimeOffset.UtcNow.AddMinutes(5);
+                nextPoolCheck = DateTimeOffset.UtcNow.AddMinutes(1);
+                if (!poolOnly) nextDue = DateTimeOffset.UtcNow.AddMinutes(5);
             }
             catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException)
             {
@@ -51,16 +54,24 @@ internal static class UsageRefreshWorker
 
     internal static async Task RefreshAsync(SqliteAppDatabase database, CodexHomeLayout layout,
         AccountSwitcherService switcher, IFileSystem files, HttpClient client, CancellationToken cancellationToken,
-        QuotaRotation? rotation = null)
+        QuotaRotation? rotation = null, bool poolOnly = false)
     {
         await using var refreshGuard = await ApplicationOperationGate.AcquireAsync(database, cancellationToken, "limits");
         var credentials = new ProfileCredentialStore(layout, files);
         List<UsageInput> inputs;
         string? original;
+        string? originalMarker;
+        RotationPolicy? policy;
         await using (await ApplicationOperationGate.AcquireAsync(database, cancellationToken))
         {
+            policy = rotation is null ? null : RotationPolicy.Read(database, layout.CodexHome);
+            if (poolOnly && (policy is null || policy.Legacy || policy.Members.Length == 0)) return;
             original = switcher.ReadActiveProfile();
-            inputs = switcher.ListProfiles().Select(profile =>
+            originalMarker = policy is { Members.Length: > 0 } && files.FileExists(layout.ActiveProfilePath)
+                ? files.ReadAllText(layout.ActiveProfilePath) : null;
+            var pool = poolOnly ? policy!.Members.Select(member => member.Name).ToHashSet() : null;
+            if (pool is not null && (original is null || !pool.Contains(original))) return;
+            inputs = switcher.ListProfiles().Where(profile => pool is null || pool.Contains(profile.Name)).Select(profile =>
                 ReadInput(profile.Name, layout, original, credentials, files)).ToList();
         }
         var usage = new CodexUsageService(client);
@@ -122,10 +133,15 @@ internal static class UsageRefreshWorker
                 var samples = profileList.Select(p => sampled.TryGetValue(p.Name, out var sample)
                     ? sample with { DisplayName = p.DisplayName }
                     : new ResetSample(p.Name, p.DisplayName, true, null, null)).ToArray();
-                database.ReconcileResetSamples(layout.CodexHome, samples, DateTimeOffset.UtcNow);
+                if (!poolOnly) database.ReconcileResetSamples(layout.CodexHome, samples, DateTimeOffset.UtcNow);
                 if (rotation is not null)
+                {
+                    var unchanged = active == original && originalMarker is not null &&
+                        files.FileExists(layout.ActiveProfilePath) && files.ReadAllText(layout.ActiveProfilePath) == originalMarker &&
+                        policy!.Revision == RotationPolicy.Read(database, layout.CodexHome).Revision;
                     await rotation.AfterRefreshAsync(database, layout, switcher, files,
-                        active == original ? active : null, fresh, cancellationToken);
+                        unchanged ? active : null, fresh, cancellationToken);
+                }
             }
 
             if (written != 0)

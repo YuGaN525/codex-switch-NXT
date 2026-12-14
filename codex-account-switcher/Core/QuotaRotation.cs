@@ -7,8 +7,11 @@ namespace CodexAccountSwitcher.Core;
 // Names are local profile IDs. Bind membership to an account too, so replacing a
 // saved sign-in cannot silently enrol a different user in a background switch.
 internal sealed record RotationMember(string Name, string Fingerprint);
-internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members)
+internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members, int? MinimumPercent = null)
 {
+    // Missing in 4.1.1. Never grant permission to restart an idle desktop on upgrade.
+    internal const int DefaultMinimumPercent = 10;
+    internal bool Legacy => MinimumPercent is null && Members.Length != 0;
     internal static string Key(string home) => "nxt.rotation." +
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(home).ToUpperInvariant())));
 
@@ -20,6 +23,7 @@ internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members)
             {
                 var value = JsonSerializer.Deserialize<RotationPolicy>(raw);
                 if (value is { Revision: var id, Members.Length: >= 2 and <= 256 } && id != Guid.Empty &&
+                    value.MinimumPercent is null or (>= 0 and <= 99) &&
                     value.Members.All(m => m is not null && !string.IsNullOrWhiteSpace(m.Name) &&
                         !string.IsNullOrWhiteSpace(m.Fingerprint)) &&
                     value.Members.DistinctBy(m => m.Fingerprint).Count() == value.Members.Length &&
@@ -28,14 +32,16 @@ internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members)
             }
             catch (JsonException) { /* A damaged local preference must never enable rotation. */ }
         }
-        return new(Guid.Empty, []);
+        return new(Guid.Empty, [], DefaultMinimumPercent);
     }
 
     internal static void Save(SqliteAppDatabase db, CodexHomeLayout layout, AccountSwitcherService switcher,
-        IFileSystem files, string[] names)
+        IFileSystem files, string[] names, int? minimumPercent)
     {
         var key = Key(layout.CodexHome);
         if (names.Length == 0) { db.SetSetting(key, ""); return; }
+        if (minimumPercent is < 0 or > 99)
+            throw new ArgumentException("preferences.rotationRange");
         if (names.Length is < 2 or > 256 || names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length)
             throw new ArgumentException("preferences.rotationInvalid");
 
@@ -55,22 +61,22 @@ internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members)
                 throw new ArgumentException("preferences.rotationInvalid");
             members.Add(new(name, data.AccountFingerprint));
         }
-        db.SetSetting(key, JsonSerializer.Serialize(new RotationPolicy(Guid.NewGuid(), members.ToArray())));
+        db.SetSetting(key, JsonSerializer.Serialize(new RotationPolicy(Guid.NewGuid(), members.ToArray(), minimumPercent)));
     }
 }
 
 internal sealed record RotationReading(CodexUsageResult Usage, string Version, bool Ready);
-internal sealed record RotationPlan(string Source, string Target, string SourceVersion, string TargetVersion, string Marker);
+internal sealed record RotationPlan(string Source, string Target, string SourceVersion, string TargetVersion,
+    string Marker, DateTimeOffset ValidUntil, CodexDesktopInstance? Desktop = null);
 
-// Only the long-lived usage worker owns this state. A refresh request, process
-// restart or server-side API call by itself cannot create an exit transition.
+// Only 4.1.1 policies need the two observations spanning a natural exit.
 internal sealed class QuotaRotation
 {
     private sealed record Observation(Guid Revision, string Active, string Marker, DateTimeOffset At);
     private Observation? _running;
     internal void Reset() => _running = null;
 
-    internal static bool? Empty(CodexUsageResult r, DateTimeOffset now)
+    internal static bool? AtOrBelowMinimum(CodexUsageResult r, DateTimeOffset now, int minimumPercent)
     {
         if (!r.Success || r.Retryable || r.HasUnrecognizedWindows ||
             string.IsNullOrWhiteSpace(r.AccountFingerprint) ||
@@ -80,8 +86,11 @@ internal sealed class QuotaRotation
         if (windows.Length == 0 || windows.Any(w =>
             w.PercentLeft is not (>= 0 and <= 100) || w.ResetAt is not { } reset || reset <= now))
             return null;
-        return windows.Any(w => w.PercentLeft == 0);
+        return windows.Any(w => w.PercentLeft <= minimumPercent);
     }
+
+    private static DateTimeOffset ValidUntil(CodexUsageResult r) =>
+        new[] { r.FetchedAt!.Value.AddSeconds(90), r.FiveHour?.ResetAt, r.Weekly?.ResetAt, r.Monthly?.ResetAt }.Min()!.Value;
 
     internal RotationPlan? Observe(RotationPolicy policy, string active, string marker,
         IReadOnlyDictionary<string, RotationReading> fresh, bool running, DateTimeOffset now)
@@ -89,25 +98,32 @@ internal sealed class QuotaRotation
         var previous = _running;
         Reset();
         var ring = policy.Members;
+        var minimum = policy.MinimumPercent ?? 0;
         var i = Array.FindIndex(ring, m => m.Name == active);
-        if (i < 0 || !fresh.TryGetValue(active, out var current) ||
-            current.Usage.AccountFingerprint != ring[i].Fingerprint || Empty(current.Usage, now) != true)
+        if (i < 0 || !fresh.TryGetValue(active, out var current) || !current.Ready ||
+            current.Usage.AccountFingerprint != ring[i].Fingerprint ||
+            AtOrBelowMinimum(current.Usage, now, minimum) != true)
             return null;
-        if (running)
+        if (policy.Legacy)
         {
-            _running = new(policy.Revision, active, marker, now);
-            return null;
+            if (running)
+            {
+                _running = new(policy.Revision, active, marker, now);
+                return null;
+            }
+            if (previous is null || previous.Revision != policy.Revision || previous.Active != active ||
+                previous.Marker != marker || now < previous.At || now - previous.At > TimeSpan.FromMinutes(8))
+                return null;
         }
-        if (previous is null || previous.Revision != policy.Revision || previous.Active != active ||
-            previous.Marker != marker || now < previous.At || now - previous.At > TimeSpan.FromMinutes(8))
-            return null;
         for (var offset = 1; offset < ring.Length; ++offset)
         {
             var candidate = ring[(i + offset) % ring.Length];
             if (candidate.Fingerprint != current.Usage.AccountFingerprint &&
                 fresh.TryGetValue(candidate.Name, out var next) && next.Ready &&
-                next.Usage.AccountFingerprint == candidate.Fingerprint && Empty(next.Usage, now) == false)
-                return new(active, candidate.Name, current.Version, next.Version, marker);
+                next.Usage.AccountFingerprint == candidate.Fingerprint &&
+                AtOrBelowMinimum(next.Usage, now, minimum) == false)
+                return new(active, candidate.Name, current.Version, next.Version, marker,
+                    new[] { ValidUntil(current.Usage), ValidUntil(next.Usage) }.Min());
         }
         return null;
     }
@@ -126,18 +142,30 @@ internal sealed class QuotaRotation
             { Reset(); return; }
 
             var now = DateTimeOffset.UtcNow;
-            var plan = Observe(policy, active, files.ReadAllText(layout.ActiveProfilePath), fresh, switcher.IsCodexRunning(), now);
+            var running = switcher.IsCodexRunning();
+            var plan = Observe(policy, active, files.ReadAllText(layout.ActiveProfilePath), fresh, running, now);
             if (plan is null) return;
             var cooldown = RotationPolicy.Key(home) + ".after";
             if (long.TryParse(db.GetSetting(cooldown), out var until) && now.ToUnixTimeSeconds() < until) return;
 
+            if (running)
+            {
+                var desktop = await switcher.IdleDesktopForRotationAsync(token);
+                if (desktop is null) return;
+                plan = plan with { Desktop = desktop };
+            }
             token.ThrowIfCancellationRequested();
+            if (DateTimeOffset.UtcNow >= plan.ValidUntil) return;
             // Persist before the attempt so a failed write or restart cannot cause a loop.
             db.SetSetting(cooldown, now.AddMinutes(10).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
             var result = await switcher.SwitchToAsync(plan.Target, token, null, plan);
             DiagnosticLogWorker.Record(db, OperationEvent.SwitchProfile,
                 result.Success ? OperationResult.Success : OperationResult.Failed);
-            if (result.Success) UsageRefreshWorker.RequestRefresh(db);
+            if (result.Success)
+            {
+                if (!policy.Legacy) db.SetSetting(cooldown, "");
+                UsageRefreshWorker.RequestRefresh(db);
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is not OutOfMemoryException)

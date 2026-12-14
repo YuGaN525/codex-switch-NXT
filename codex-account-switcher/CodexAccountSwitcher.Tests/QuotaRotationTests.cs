@@ -19,11 +19,11 @@ public sealed class QuotaRotationTests
     {
         var ok = Reading("alpha", 0.01);
         var zero = Reading("alpha", 0);
-        Assert.False(QuotaRotation.Empty(ok, Now));
-        Assert.True(QuotaRotation.Empty(zero, Now));
-        Assert.True(QuotaRotation.Empty(ok with { Weekly = Window(0) }, Now));
-        Assert.True(QuotaRotation.Empty(ok with { FiveHour = null, Weekly = null, Monthly = Window(0) }, Now));
-        Assert.False(QuotaRotation.Empty(ok with { FiveHour = null, Weekly = null, Monthly = Window(50) }, Now));
+        Assert.False(QuotaRotation.AtOrBelowMinimum(ok, Now, 0));
+        Assert.True(QuotaRotation.AtOrBelowMinimum(zero, Now, 0));
+        Assert.True(QuotaRotation.AtOrBelowMinimum(ok with { Weekly = Window(0) }, Now, 0));
+        Assert.True(QuotaRotation.AtOrBelowMinimum(ok with { FiveHour = null, Weekly = null, Monthly = Window(0) }, Now, 0));
+        Assert.False(QuotaRotation.AtOrBelowMinimum(ok with { FiveHour = null, Weekly = null, Monthly = Window(50) }, Now, 0));
         CodexUsageResult[] unknown =
         [
             zero with { FetchedAt = Now.AddSeconds(-91) }, zero with { FetchedAt = Now.AddSeconds(1) },
@@ -34,7 +34,7 @@ public sealed class QuotaRotationTests
             zero with { Success = false }, zero with { Retryable = true }, zero with { HasUnrecognizedWindows = true },
             CodexUsageResult.Failed("HTTP 429")
         ];
-        Assert.All(unknown, r => Assert.Null(QuotaRotation.Empty(r, Now)));
+        Assert.All(unknown, r => Assert.Null(QuotaRotation.AtOrBelowMinimum(r, Now, 0)));
     }
 
     private static Dictionary<string, RotationReading> Sample() => new()
@@ -43,6 +43,49 @@ public sealed class QuotaRotationTests
         ["b"] = new(Reading("beta", 30), "v2", true),
         ["c"] = new(Reading("gamma", 80), "v3", true)
     };
+
+    [Theory]
+    [InlineData(10, 10, 10, 11, "c")]
+    [InlineData(10, 9, 9.9, 10, null)]
+    [InlineData(10, 10.01, 80, 90, null)]
+    [InlineData(10, 9.9, 10.01, 99, "b")]
+    [InlineData(0, 0, 0, 0.01, "c")]
+    [InlineData(99, 99, 100, 100, "b")]
+    public void ThresholdUsesRawPercentAcrossAllWindowsAndPreservesPoolOrder(
+        int minimum, double source, double second, double third, string? expected)
+    {
+        var data = Sample();
+        data["a"] = new(Reading("alpha", 100) with { Weekly = Window(source) }, "v1", true);
+        data["b"] = new(Reading("beta", 100) with { Weekly = Window(100), Monthly = Window(second) }, "v2", true);
+        data["c"] = new(Reading("gamma", third) with { Weekly = null }, "v3", true);
+        var policy = Policy with { MinimumPercent = minimum };
+        foreach (var running in new[] { true, false })
+        {
+            var result = new QuotaRotation().Observe(policy, "a", "marker", data, running, Now);
+            Assert.Equal(expected, result?.Target);
+        }
+    }
+
+    [Fact]
+    public void ThresholdSkipsStaleUnknownAndOutOfPoolReadingsAndWrapsAround()
+    {
+        var policy = Policy with { MinimumPercent = 20 };
+        var data = Sample();
+        data["c"] = new(Reading("gamma", 20), "v3", true);
+        data["other"] = new(Reading("outside", 95), "v4", true);
+        var rotation = new QuotaRotation();
+        RotationPlan? Pick(string name) => rotation.Observe(policy, name, "marker", data, true, Now);
+        Assert.Equal("b", Pick("c")?.Target);
+        data["b"] = new(Reading("beta", 90) with { FetchedAt = Now.AddMinutes(-2) }, "v2", true);
+        Assert.Null(Pick("c"));
+        data["b"] = new(Reading("beta", 90) with { Monthly = Window(null) }, "v2", true);
+        Assert.Null(Pick("a"));
+        data["a"] = new(Reading("alpha", 99), "v1", true);
+        data["other"] = new(Reading("outside", 1), "v4", true);
+        Assert.Null(Pick("other"));
+        data["c"] = new(Reading("gamma", 0) with { Retryable = true }, "v3", true);
+        Assert.Null(Pick("c"));
+    }
 
     [Theory]
     [InlineData("ok", "b")]
@@ -111,7 +154,18 @@ public sealed class QuotaRotationTests
     [InlineData("logout")]
     [InlineData("bad-network")]
     [InlineData("still-running")]
-    public async Task IsolatedWorkerUsesOnlyConsentedAccountsAndNeverControlsProcesses(string scenario)
+    [InlineData("threshold-closed")]
+    [InlineData("threshold-idle")]
+    [InlineData("threshold-active")]
+    [InlineData("threshold-busy-then-idle")]
+    [InlineData("threshold-refused")]
+    [InlineData("threshold-rollback")]
+    [InlineData("threshold-changed-marker")]
+    [InlineData("threshold-equal-target")]
+    [InlineData("threshold-new-window")]
+    [InlineData("threshold-failed-read")]
+    [InlineData("threshold-manual-refresh")]
+    public async Task IsolatedWorkerUsesOnlyConsentedAccountsAndRespectsDesktopState(string scenario)
     {
         var root = Path.Combine(Path.GetTempPath(), "nxt-rotation-tests", Guid.NewGuid().ToString("N"));
         var layout = CodexHomeLayout.FromHome(Path.Combine(root, ".codex"));
@@ -122,7 +176,8 @@ public sealed class QuotaRotationTests
             database.SetSelectedCodexHome(layout.CodexHome);
             var files = new RealFileSystem();
             var processes = new Processes();
-            var service = new AccountSwitcherService(layout, files, processes, database, continueChats: () => true);
+            var chats = new RotationChats();
+            var service = new AccountSwitcherService(layout, files, processes, database, chatSessions: chats, continueChats: () => true);
             var store = new ProfileCredentialStore(layout, files);
             var a = service.AddProfile("First").Name;
             var b = service.AddProfile("Second").Name;
@@ -140,15 +195,61 @@ public sealed class QuotaRotationTests
             using var http = new HttpClient(handler);
             var worker = new QuotaRotation();
             Task Poll() => UsageRefreshWorker.RefreshAsync(database, layout, service, files, http, default, worker);
-            var server = new DesktopBridgeServer(database, files, processes);
+            var server = new DesktopBridgeServer(database, files, processes, httpClientFactory: () => new HttpClient(handler, false));
             Task<DesktopBridgeResponse> Set(params string[] names) => server.HandleLineAsync(
                 JsonSerializer.Serialize(new { id = "test", command = "setQuotaRotation", payload = new { names } }), default);
 
             Assert.Empty(RotationPolicy.Read(database, layout.CodexHome).Members);
             await Poll();
             Assert.False((await Set(a, a)).Ok);
+            if (scenario.StartsWith("threshold-"))
+            {
+                Task<DesktopBridgeResponse> Save(object? minimumPercent) => server.HandleLineAsync(
+                    JsonSerializer.Serialize(new { id = "test", command = "setQuotaRotation",
+                        payload = new { names = new[] { a, b }, minimumPercent } }), default);
+                foreach (var invalid in new object?[] { -1, 100, 1.5, "15", false, null })
+                    Assert.False((await Save(invalid)).Ok);
+                Assert.True((await Save(15)).Ok);
+                Assert.False((await Save(101)).Ok);
+                var settings = await server.HandleLineAsync("""{"id":"s","command":"getSettings"}""", default);
+                var stored = JsonSerializer.SerializeToElement(settings.Data);
+                Assert.Equal(15, stored.GetProperty("rotationMinimumPercent").GetInt32());
+                Assert.False(stored.GetProperty("rotationLegacy").GetBoolean());
+                handler.Left = 15;
+                processes.Running = scenario is not ("threshold-closed" or "threshold-manual-refresh");
+                chats.Idle = scenario is not ("threshold-active" or "threshold-busy-then-idle");
+                processes.Refuse = scenario == "threshold-refused";
+                processes.FailLaunchOnce = scenario == "threshold-rollback";
+                if (scenario == "threshold-new-window") chats.OnRead = () => processes.Generation++;
+                if (scenario == "threshold-equal-target") handler.TargetLeft = 15;
+                if (scenario == "threshold-failed-read") handler.Offline = true;
+                if (scenario == "threshold-changed-marker") handler.DuringFetch = Mark;
+                if (scenario == "threshold-manual-refresh")
+                    Assert.True((await server.HandleLineAsync("""{"id":"r","command":"refreshLimits"}""", default)).Ok);
+                else
+                    await UsageRefreshWorker.RefreshAsync(database, layout, service, files, http, default, worker, poolOnly: true);
+                if (scenario == "threshold-busy-then-idle")
+                {
+                    Assert.Equal(a, service.ReadActiveProfile());
+                    Assert.Equal(0, processes.Commands);
+                    chats.Idle = true;
+                    await Poll();
+                }
+                var changed = scenario is "threshold-closed" or "threshold-idle" or "threshold-busy-then-idle" or "threshold-manual-refresh";
+                Assert.Equal(changed ? b : a, service.ReadActiveProfile());
+                Assert.Equal(Login(changed ? "beta" : "alpha"), File.ReadAllBytes(layout.AuthJsonPath));
+                Assert.Equal(scenario switch
+                {
+                    "threshold-refused" => 1, "threshold-rollback" => 3,
+                    "threshold-idle" or "threshold-busy-then-idle" => 2, _ => 0
+                }, processes.Commands);
+                Assert.Equal(scenario is not ("threshold-closed" or "threshold-manual-refresh"), processes.Running);
+                if (changed) Assert.True(Assert.Single(service.ListAuthBackups()).Valid);
+                return;
+            }
             var saved = await Set(a, b);
             Assert.True(saved.Ok, saved.Error);
+            Assert.True(RotationPolicy.Read(database, layout.CodexHome).Legacy);
             Assert.Equal(new[] { a, b }, RotationPolicy.Read(database, layout.CodexHome).Members.Select(m => m.Name));
             Assert.Empty(RotationPolicy.Read(database, root).Members);
             await Poll();
@@ -185,23 +286,55 @@ public sealed class QuotaRotationTests
         }
     }
 
-    private sealed class Processes : ICodexProcessService
+    private sealed class RotationChats : IChatSessionService
+    {
+        public bool Idle;
+        public Action? OnRead;
+        public Task<bool> IsIdleForRotationAsync(CancellationToken token)
+        {
+            OnRead?.Invoke();
+            return Task.FromResult(Idle);
+        }
+        public Task<ChatSessionSnapshot> CaptureAsync(CancellationToken token) => throw new NotSupportedException();
+        public Task<ChatContinuationOutcome> ContinueAsync(ChatSessionSnapshot snapshot, CancellationToken token)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class Processes : ICodexProcessService, IRotationProcessService
     {
         public bool Running = true;
+        public bool Refuse, FailLaunchOnce;
+        public int Generation = 1;
         public int Commands;
+        public CodexDesktopInstance? FindRotationDesktop() => Running ? new(Generation, Now.UtcDateTime) : null;
+        public Task<bool> TryCloseForRotationAsync(CodexDesktopInstance desktop, TimeSpan timeout, CancellationToken token)
+        {
+            Commands++;
+            Running = Refuse;
+            return Task.FromResult(!Running);
+        }
         public IReadOnlyList<CodexProcessInfo> FindRunningCodexProcesses() =>
             Running ? [new("Codex", 1, "fixture")] : [];
         public Task StopCodexAsync(TimeSpan timeout, CancellationToken token) { Commands++; return Task.CompletedTask; }
-        public Task LaunchCodexAsync(CancellationToken token) { Commands++; return Task.CompletedTask; }
+        public Task LaunchCodexAsync(CancellationToken token)
+        {
+            Commands++;
+            if (FailLaunchOnce) { FailLaunchOnce = false; throw new IOException("fixture"); }
+            Running = true;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class UsageHandler : HttpMessageHandler
     {
         public bool Offline;
+        public int Left, TargetLeft = 50;
+        public Action? DuringFetch;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             if (Offline) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
             var id = request.Headers.GetValues("ChatGPT-Account-Id").Single();
+            if (id == "alpha") DuringFetch?.Invoke();
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(JsonSerializer.Serialize(new
@@ -209,7 +342,7 @@ public sealed class QuotaRotationTests
                     plan_type = "plus",
                     rate_limit = new
                     {
-                        primary_window = new { used_percent = id == "alpha" ? 100 : 50,
+                        primary_window = new { used_percent = 100 - (id == "alpha" ? Left : TargetLeft),
                             limit_window_seconds = 18000, reset_at = Now.AddHours(2).ToUnixTimeSeconds() }
                     }
                 }))

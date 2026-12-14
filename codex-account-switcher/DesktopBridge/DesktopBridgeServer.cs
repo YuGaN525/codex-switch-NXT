@@ -321,9 +321,16 @@ public sealed partial class DesktopBridgeServer
                 ids.EnumerateArray().Any(x => x.ValueKind != JsonValueKind.String))
                 throw new ArgumentException("preferences.rotationInvalid");
             var selected = ids.EnumerateArray().Select(x => x.GetString()!).ToArray();
-            RotationPolicy.Save(_database, layout, switcher, _fileSystem, selected);
+            int? minimum = null;
+            if (options.TryGetProperty("minimumPercent", out var value))
+            {
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number))
+                    throw new ArgumentException("preferences.rotationRange");
+                minimum = number;
+            }
+            RotationPolicy.Save(_database, layout, switcher, _fileSystem, selected, minimum);
             UsageRefreshWorker.RequestRefresh(_database);
-            return new { rotationProfiles = selected };
+            return new { rotationProfiles = selected, rotationMinimumPercent = minimum };
         }
         if (command is "exportProfiles" or "importProfiles")
         {
@@ -460,6 +467,7 @@ public sealed partial class DesktopBridgeServer
         var theme = _database.GetSetting("theme");
         ChatSessionSnapshot? snapshot = null;
         var layout = ResolveLayout();
+        var rotation = layout is null ? null : RotationPolicy.Read(_database, layout.CodexHome);
         if (layout is not null)
         {
             try { snapshot = new ChatSessionService(layout, database: _database).ReadSnapshot(); }
@@ -473,8 +481,9 @@ public sealed partial class DesktopBridgeServer
             notificationSeconds = ReadNotificationSeconds(),
             windowBehavior = ReadWindowBehavior(),
             continueActiveChats = _database.GetSetting("continueActiveChats") == "true",
-            rotationProfiles = layout is null ? Array.Empty<string>() :
-                RotationPolicy.Read(_database, layout.CodexHome).Members.Select(m => m.Name).ToArray(),
+            rotationProfiles = rotation?.Members.Select(m => m.Name).ToArray() ?? [],
+            rotationMinimumPercent = rotation?.MinimumPercent ?? (rotation?.Legacy == true ? 0 : RotationPolicy.DefaultMinimumPercent),
+            rotationLegacy = rotation?.Legacy == true,
             realtimeChats = _database.GetSetting("realtimeChats") != "false",
             pendingProfileLogin = layout is not null && new AccountSwitcherService(layout, _fileSystem, _processService, _database).HasPendingProfileLogin(),
             backupDays = _database.GetSetting("backupCleanupEnabled") == "false" ? 0 : _database.ReadRetentionDays("backupRetentionDays", 30),
