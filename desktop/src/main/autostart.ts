@@ -3,9 +3,7 @@ import { existsSync } from 'node:fs'
 import type { App, LaunchItems } from 'electron'
 import { invokeWindows, psQuote } from './windows-installation'
 
-export const autostartName = 'Svichka'
-const legacyAutostartName = 'CodexAccountSwitcher'
-const legacyExecutableName = 'codex account switcher.exe'
+export const autostartName = 'codex-switch-NXT'
 export const autostartArgument = '--switcher-autostart'
 export const clearAutostartArgument = '--switcher-clear-autostart'
 
@@ -14,9 +12,9 @@ type LoginSettings = {
   setLoginItemSettings: (options: Parameters<App['setLoginItemSettings']>[0]) => void | Promise<void>
 }
 
-export async function readAutostartEntries(names: readonly string[] = [autostartName, legacyAutostartName]): Promise<LaunchItems[]> {
+export async function readAutostartEntries(names: readonly string[] = [autostartName]): Promise<LaunchItems[]> {
   // Electron 43 drops switches from launchItems.args and filters entries by executable path.
-  // Read only our named user entries, including the previous executable after a move or rename.
+  // Keep Svichka's and Codex Account Switcher's entries untouched.
   const { stdout } = await invokeWindows(String.raw`
     $run = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
     $approved = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run')
@@ -57,11 +55,6 @@ function ownsEntry(item: LaunchItems | undefined): item is LaunchItems {
   return item?.args.length === 1 && item.args[0] === autostartArgument
 }
 
-function findOwnedLegacy(entries: LaunchItems[]): LaunchItems | undefined {
-  const legacy = findEntry(entries, legacyAutostartName)
-  return ownsEntry(legacy) && win32.basename(legacy.path).toLowerCase() === legacyExecutableName ? legacy : undefined
-}
-
 export async function syncAutostart(settings: LoginSettings, executable: string, openAtLogin: boolean, requested = false): Promise<void> {
   await applyAutostart(settings, await settings.readEntries(), executable, openAtLogin, requested)
 }
@@ -71,27 +64,13 @@ async function applyAutostart(settings: LoginSettings, entries: LaunchItems[], e
   const entry = ownsEntry(current) ? current : undefined
   if (current && !entry && (!requested || openAtLogin)) return
   if (!requested && entry && !samePath(entry.path, executable) && existsSync(entry.path)) return
-  const ownedLegacy = findOwnedLegacy(entries)
-  const migrate = ownedLegacy && (requested || samePath(win32.dirname(ownedLegacy.path), win32.dirname(executable)) ||
-    !existsSync(ownedLegacy.path)) ? ownedLegacy : undefined
-  if (!entry && ownedLegacy && !migrate) return
-
   if ((openAtLogin || entry) && !(entry?.path && samePath(entry.path, executable) && openAtLogin && !requested)) {
     await settings.setLoginItemSettings({
       name: autostartName,
       path: executable,
       args: [autostartArgument],
       openAtLogin,
-      enabled: requested || (entry?.enabled ?? migrate?.enabled ?? true)
-    })
-  }
-  if (migrate) {
-    await settings.setLoginItemSettings({
-      name: legacyAutostartName,
-      path: migrate.path,
-      args: [autostartArgument],
-      openAtLogin: false,
-      enabled: false
+      enabled: requested || (entry?.enabled ?? true)
     })
   }
 }
@@ -106,5 +85,5 @@ export async function autostartMatches(settings: LoginSettings, executable: stri
   const entries = await settings.readEntries()
   const entry = findEntry(entries)
   if (enabled) return ownsEntry(entry) && entry.enabled && samePath(entry.path, executable)
-  return !ownsEntry(entry) && !findOwnedLegacy(entries)
+  return !ownsEntry(entry)
 }

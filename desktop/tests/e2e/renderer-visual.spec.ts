@@ -154,7 +154,7 @@ async function exercise(page: Page, prefix: string) {
   await navigate(page, 'Аккаунты')
   await expect(page.getByRole('main').getByRole('article')).toHaveCount(4)
   await expect(page.getByRole('progressbar')).toHaveCount(5)
-  const stamp = page.getByRole('img', { name: /^Svichka · Версия / })
+  const stamp = page.getByRole('img', { name: /^codex-switch-NXT · Версия / })
   await expect(stamp).toBeInViewport()
   await stamp.locator('img').evaluate(node => (node as HTMLImageElement).decode())
   await verifyArtwork(page.locator('.page-header'), 'backgroundImage')

@@ -9,7 +9,7 @@ export const executableName = APP_EXECUTABLE
 const legacyExecutable = 'Codex Account Switcher.exe'
 const uninstallerName = 'Uninstall ' + executableName
 const legacyUninstaller = 'Uninstall ' + legacyExecutable
-export const nsisProduct = '46496e38-c773-566c-b0c4-a8505306ddae'
+export const nsisProduct = 'b0569c42-1333-46b5-a568-bde5ea962f8d'
 export const electronMsiUpgradeCode = '{4E461122-A598-5797-8884-96D6C5654847}'
 const legacyMsiUpgradeCodes = ['{43ACA8E6-AFE3-484D-952B-C548B82E097F}', '{6406A026-015F-4404-A010-9ADB294E6178}']
 const guid = /^\{[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\}$/i
@@ -170,7 +170,7 @@ export async function getRegistrations(): Promise<RegistryEntry[]> {
               $name = [string]$key.GetValue('DisplayName')
               $nsis = $keyName.Trim('{}') -eq '${nsisProduct}'
               $msi = $key.GetValue('WindowsInstaller') -eq 1 -and $keyName -match '^\{[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}$'
-              if (!$nsis -and (!$msi -or (!$productCodes.ContainsKey($keyName) -and $name -notmatch '^(Svichka|Codex Account Switcher)( [0-9].*)?$'))) { continue }
+              if (!$nsis -and (!$msi -or (!$productCodes.ContainsKey($keyName) -and $name -notmatch '^codex-switch-NXT( [0-9].*)?$'))) { continue }
               $location = [string]$key.GetValue('InstallLocation')
               if ($msi -and !$location) { $location = Read-InstallationPath $keyName }
               $uninstallerPath = $null

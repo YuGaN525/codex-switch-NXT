@@ -54,7 +54,7 @@ async function runDesktop(): Promise<void> {
   const trial = isUpdatedTrialLaunch()
   const isE2E = process.env.CODEX_SWITCHER_E2E === '1'
   const ownsAutostart = process.platform === 'win32' && app.isPackaged && !isE2E
-  // Keep the existing Electron state and singleton identity across the rename.
+  // Preserve the single-instance lock with Svichka while sharing its profile database.
   const legacyUserData = join(app.getPath('appData'), 'codex-account-switcher-desktop')
   const userData = (isE2E && process.env.CODEX_SWITCHER_E2E_USER_DATA) || legacyUserData
   const hasOlderDesktopState = existsSync(join(userData, 'Preferences'))
@@ -232,7 +232,7 @@ async function runDesktop(): Promise<void> {
 
   void app.whenReady().then(async () => {
     try {
-      if (process.platform === 'win32') app.setAppUserModelId('app.codexaccountswitcher.desktop')
+      if (process.platform === 'win32') app.setAppUserModelId('io.github.yugan525.codexswitchnxt')
       await workers.migrate()
       if (stopPromise || allowQuit) return
       const response = await backend.invoke<DesktopState>('getDesktopState')

@@ -5,11 +5,11 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <RootNamespace>CodexAccountSwitcher</RootNamespace>
     <AssemblyName>Svichka.Worker</AssemblyName>
-    <Product>Svichka</Product>
-    <Company>korsyn.&lt;div&gt;</Company>
-    <Version>4.1.0</Version>
-    <AssemblyVersion>4.1.0.0</AssemblyVersion>
-    <FileVersion>4.1.0.0</FileVersion>
+    <Product>codex-switch-NXT</Product>
+    <Company>YuGaN525</Company>
+    <Version>4.1.1</Version>
+    <AssemblyVersion>4.1.1.0</AssemblyVersion>
+    <FileVersion>4.1.1.0</FileVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

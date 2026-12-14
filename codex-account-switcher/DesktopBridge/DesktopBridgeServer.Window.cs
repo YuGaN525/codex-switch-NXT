@@ -11,7 +11,7 @@ public sealed partial class DesktopBridgeServer
     {
         try
         {
-            if (_database.GetSetting("windowBehavior") is { } json &&
+            if (_database.GetSetting("nxt.windowBehavior") is { } json &&
                 JsonSerializer.Deserialize<WindowBehavior>(json, JsonOptions) is { } settings &&
                 IsWindowMode(settings.LoginMode, settings.CloseAction))
                 return settings;
@@ -28,7 +28,7 @@ public sealed partial class DesktopBridgeServer
         if (!IsWindowMode(loginMode, closeAction))
             throw new ArgumentException("Unsupported window behavior.");
         var settings = new WindowBehavior(enabled, loginMode, closeAction);
-        _database.SetSetting("windowBehavior", JsonSerializer.Serialize(settings, JsonOptions));
+        _database.SetSetting("nxt.windowBehavior", JsonSerializer.Serialize(settings, JsonOptions));
         return settings;
     }
 

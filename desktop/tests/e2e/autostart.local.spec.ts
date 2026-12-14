@@ -11,10 +11,10 @@ test('toggles the actual Windows login item through Electron and preserves forei
   const fixture = join(directory, 'fixture.cjs')
   await writeFile(fixture, "require('electron').app.whenReady().then(() => {})")
   const desktop = await electron.launch({ args: ['--user-data-dir=' + join(directory, 'profile'), fixture] })
-  const name = 'Svichka-Test-' + randomUUID()
+  const name = 'codex-switch-NXT-Test-' + randomUUID()
   const legacyName = name + '-legacy'
   const legacyProduct = 'CodexAccountSwitcher'
-  const executable = join(directory, 'Svichka.exe')
+  const executable = join(directory, 'codex-switch-NXT.exe')
   const write = (options: Parameters<App['setLoginItemSettings']>[0]) =>
     desktop.evaluate(({ app }, options) => app.setLoginItemSettings(options), {
       ...options, name: options.name === legacyProduct ? legacyName : name
@@ -41,10 +41,13 @@ test('toggles the actual Windows login item through Electron and preserves forei
     await syncAutostart(settings, executable, true, true)
     await clearAutostart(settings, executable)
     await write({ name: legacyProduct, path: join(directory, 'Codex Account Switcher.exe'), args: [autostartArgument], openAtLogin: true })
-    expect(await autostartMatches(settings, executable, false)).toBe(false)
+    expect(await autostartMatches(settings, executable, false)).toBe(true)
     await syncAutostart(settings, executable, false, true)
     expect(await autostartMatches(settings, executable, false)).toBe(true)
-    expect(await readAutostartEntries([name, legacyName])).toEqual([expect.objectContaining({ name, args: [] })])
+    expect(await readAutostartEntries([name, legacyName])).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name, args: [] }),
+      expect.objectContaining({ name: legacyName, args: [autostartArgument] })
+    ]))
   } finally {
     try {
       await write({ path: executable, openAtLogin: false })

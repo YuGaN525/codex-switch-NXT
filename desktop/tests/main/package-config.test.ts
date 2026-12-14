@@ -54,13 +54,13 @@ describe('release configuration', () => {
     expect(sizes).toEqual(expect.arrayContaining([16, 20, 24, 28, 32, 40, 48, 64, 96, 128, 256]))
   })
 
-  it('uses the same Svichka product name for desktop and worker binaries', () => {
+  it('uses the same NXT product name for desktop and worker binaries', () => {
     const config = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as PackageConfig
     const worker = readFileSync(join(process.cwd(), '../codex-account-switcher/codex-account-switcher.csproj'), 'utf8')
 
-    expect(config.build.productName).toBe('Svichka')
-    expect(config.build.win.artifactName).toBe('Svichka-${version}-${arch}-Setup.${ext}')
-    expect(worker).toContain('<Product>Svichka</Product>')
+    expect(config.build.productName).toBe('codex-switch-NXT')
+    expect(config.build.win.artifactName).toBe('codex-switch-NXT-${version}-${arch}-Setup.${ext}')
+    expect(worker).toContain('<Product>codex-switch-NXT</Product>')
     expect(worker).toContain('<AssemblyName>Svichka.Worker</AssemblyName>')
     expect(worker).toContain('<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>')
   })
@@ -82,11 +82,11 @@ describe('release configuration', () => {
     expect(backend).toContain(`<Version>${config.version}</Version>`)
     expect(backend).toContain(`<AssemblyVersion>${config.version}.0</AssemblyVersion>`)
     expect(backend).toContain(`<FileVersion>${config.version}.0</FileVersion>`)
-    expect(config.build.appId).toBe('app.codexaccountswitcher.desktop')
-    // Electron Builder parses angle brackets as an email before applying extraMetadata.
-    expect(config.build.extraMetadata.author).toEqual({ name: 'korsyn.<div>', url: 'https://korsyn.net/' })
-    // UUID v5 generated for the first Electron installer. Never change after publication.
-    expect(config.build.nsis.guid).toBe('46496e38-c773-566c-b0c4-a8505306ddae')
+    expect(config.build.appId).toBe('io.github.yugan525.codexswitchnxt')
+    // NXT is distributed by the fork maintainer. Original copyright is preserved in LICENSE.
+    expect(config.build.extraMetadata.author).toEqual({ name: 'YuGaN525', url: 'https://github.com/YuGaN525/codex-switch-NXT' })
+    // Dedicated NXT installer GUID. Never change after publication.
+    expect(config.build.nsis.guid).toBe('b0569c42-1333-46b5-a568-bde5ea962f8d')
     expect(config.build.nsis.deleteAppDataOnUninstall).toBe(false)
     expect(config.build.win.signtoolOptions.signingHashAlgorithms).toEqual(['sha256'])
     expect(config.build.win.signtoolOptions.rfc3161TimeStampServer).toBe('http://timestamp.digicert.com')

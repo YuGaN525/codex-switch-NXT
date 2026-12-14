@@ -1,7 +1,8 @@
 {
-  "name": "svichka",
-  "version": "4.1.0",
-  "description": "Secure Windows account switcher for Codex",
+  "name": "codex-switch-nxt",
+  "version": "4.1.1",
+  "description": "Codex profiles and usage limits for Windows",
+  "author": "YuGaN525",
   "main": "out/main/index.js",
   "license": "MIT",
   "repository": {
@@ -48,12 +49,13 @@
     "vitest": "4.1.10"
   },
   "build": {
-    "appId": "app.codexaccountswitcher.desktop",
-    "productName": "Svichka",
+    "appId": "io.github.yugan525.codexswitchnxt",
+    "productName": "codex-switch-NXT",
+    "copyright": "Copyright © 2026 Korsun (korsyn.<div>) and codex-switch-NXT contributors",
     "extraMetadata": {
       "author": {
-        "name": "korsyn.<div>",
-        "url": "https://korsyn.net/"
+        "name": "YuGaN525",
+        "url": "https://github.com/YuGaN525/codex-switch-NXT"
       }
     },
     "asar": true,
@@ -112,19 +114,19 @@
           ]
         }
       ],
-      "artifactName": "Svichka-${version}-${arch}-Setup.${ext}"
+      "artifactName": "codex-switch-NXT-${version}-${arch}-Setup.${ext}"
     },
     "nsis": {
       "include": "build/installer.nsh",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
-      "guid": "46496e38-c773-566c-b0c4-a8505306ddae",
+      "guid": "b0569c42-1333-46b5-a568-bde5ea962f8d",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "deleteAppDataOnUninstall": false,
-      "runAfterFinish": true,
+      "runAfterFinish": false,
       "installerLanguages": [
         "en_US",
         "ru_RU",

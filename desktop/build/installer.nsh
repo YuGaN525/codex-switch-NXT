@@ -52,7 +52,7 @@ Function SvOptions
   ${If} ${isUpdated}
     Abort
   ${EndIf}
-  !insertmacro MUI_HEADER_TEXT "$(SvOptions)" "Svichka ${VERSION}"
+  !insertmacro MUI_HEADER_TEXT "$(SvOptions)" "codex-switch-NXT ${VERSION}"
   nsDialogs::Create 1018
   Pop $0
   ${If} $0 == error

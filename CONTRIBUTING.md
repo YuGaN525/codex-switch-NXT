@@ -21,7 +21,7 @@ pnpm test
 Pop-Location
 ```
 
-Release-facing changes must be checked for x64 and x86 (ia32), including NSIS, MSI, and portable layouts. A normal production build also requires valid Authenticode signatures.
+The NXT release target is the Windows x64 NSIS installer. Use `scripts/build-nxt.ps1` for this target. Specify `-AllowUnsigned` only for a build clearly labelled as unsigned. Keep upstream installation IDs and login items separate from NXT.
 
 ## Translations
 

@@ -19,7 +19,7 @@ describe('window security', () => {
   })
 
   it('uses the product name for the native window', () => {
-    expect(createWindowOptions('C:\\app\\preload.js').title).toBe('Svichka')
+    expect(createWindowOptions('C:\\app\\preload.js').title).toBe('codex-switch-NXT')
   })
 
   it('accepts only the exact renderer entry and ignores hash routing', () => {

@@ -79,12 +79,12 @@ describe('App', () => {
   ] as const)('uses the same product and publisher names in $language', async ({ language, settings, about, maintenance }) => {
     setup(undefined, { ...bootstrap, settings: { ...bootstrap.settings, language } })
     await clickNav(settings)
-    expect(screen.getByRole('img', { name: /^Svichka ·/ })).toHaveAccessibleName(expect.stringContaining(version))
+    expect(screen.getByRole('img', { name: /^codex-switch-NXT ·/ })).toHaveAccessibleName(expect.stringContaining(version))
     expect(screen.getByRole('heading', { name: about })).toBeVisible()
-    expect(screen.getByText('korsyn.<div>')).toBeVisible()
-    expect(screen.getByText('korsyn.net')).toBeVisible()
+    expect(screen.getByText('YuGaN525')).toBeVisible()
+    expect(screen.getByText('github.com')).toBeVisible()
     selectTab(maintenance)
-    expect(within(screen.getByRole('main')).getByText('Svichka', { exact: true })).toBeVisible()
+    expect(within(screen.getByRole('main')).getByText('codex-switch-NXT', { exact: true })).toBeVisible()
   })
 
   it('defaults to live chat monitoring and keeps sending continuation opt-in', async () => {
@@ -261,7 +261,7 @@ describe('App', () => {
   it('shows the supplied program logo', async () => {
     setup()
     await screen.findByText('Профилей пока нет')
-    const stamp = screen.getByRole('img', { name: 'Svichka · Версия ' + version })
+    const stamp = screen.getByRole('img', { name: 'codex-switch-NXT · Версия ' + version })
     expect(stamp.querySelector('img')).toHaveAttribute('src', expect.stringContaining('svichka-version.svg'))
     expect(stamp.closest('.page-header')).toBeTruthy()
     expect(document.querySelector('.sidebar img')).toBeNull()

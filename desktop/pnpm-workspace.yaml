@@ -1,3 +1,5 @@
+# Shorten dependency paths on Windows, including deep release staging folders.
+nodeLinker: hoisted
 allowBuilds:
   electron-winstaller: false
   esbuild: true

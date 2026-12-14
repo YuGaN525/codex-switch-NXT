@@ -4,7 +4,22 @@ Windows 上的 Codex 多账号管理工具。可以查看各账号的剩余额�
 
 **Windows 10 / 11** · **中文 / English / Русский** · [MIT 许可证](LICENSE) · [问题反馈](https://github.com/YuGaN525/codex-switch-NXT/issues)
 
-> 目前提供源码。NXT 基于 [korsun009/app-svichka](https://github.com/korsun009/app-svichka) 的 Svichka 4.1.0，保留原作者 Korsun 的版权声明与提交历史。上游安装包不含 NXT 改动。项目由社区维护，与 OpenAI 无隶属关系。
+**[下载 Windows x64 安装包 · v4.1.1](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.1/codex-switch-NXT-4.1.1-x64-Setup.exe)** · [校验文件](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.1/SHA256SUMS.txt) · [版本记录](https://github.com/YuGaN525/codex-switch-NXT/releases)
+
+## 安装
+
+1. 如果你正在使用 Svichka，请先从系统托盘退出。两个客户端共用本地账号配置和 Codex Home，一次只运行一个。
+2. 下载上面的安装程序和校验文件。此版本未使用 Windows Authenticode 签名。可以在下载目录运行以下命令，对照 `SHA256SUMS.txt` 检查文件完整性。
+
+   ```powershell
+   Get-FileHash .\codex-switch-NXT-4.1.1-x64-Setup.exe -Algorithm SHA256
+   ```
+
+3. 运行安装程序，保留默认的独立安装目录。安装完成后从开始菜单打开 **codex-switch-NXT**。已包含运行环境，无需单独安装 .NET 或 Node.js。
+
+NXT 拥有独立的安装目录、卸载标识和开机启动设置。内置更新和在线目录轮询已暂停，后续版本请从本仓库的 Releases 获取。
+
+> NXT 基于 [korsun009/app-svichka](https://github.com/korsun009/app-svichka) 的 Svichka 4.1.0，保留原作者 Korsun 的版权声明与提交历史。上游安装包不含 NXT 改动。项目由社区维护，与 OpenAI 无隶属关系。
 
 ## 开启或关闭轮换
 
@@ -52,9 +67,7 @@ pnpm --dir desktop test
 pnpm --dir desktop exec electron-vite build
 ```
 
-完整打包需要安装 Visual Studio C++ Build Tools 和 Windows SDK。运行 `pwsh -NoProfile -File .\scripts\build-release.ps1 -AllowUnsigned` 可以构建本地未签名候选包。打包脚本还会运行 Electron 端到端测试。
-
-本分支沿用了上游的 Svichka 程序名、安装标识和本地数据目录。请勿将测试构建直接覆盖到日常安装。NXT 暂停了内置更新和在线目录轮询，避免误用上游安装包。更新源码请使用本仓库。
+在干净的源码目录执行 `pwsh -NoProfile -File .\scripts\build-nxt.ps1 -AllowUnsigned`，可以运行单元测试并生成本地 Windows x64 安装包和 SHA-256 校验文件，输出位于 `desktop/release/`。安装向导和 Electron 端到端测试需要另外验证。原有 `build-release.ps1` 服务于上游多架构签名流程，不用于发布 NXT。
 
 ## 代码导览
 
@@ -67,4 +80,6 @@ pnpm --dir desktop exec electron-vite build
 
 ## English
 
-codex-switch-NXT is an MIT-licensed Windows fork of Svichka. Under **Settings → Chats → Profile rotation**, select authorized profiles in order and save. Rotation is off by default. The worker needs a fresh exhausted reading both before and after a natural Codex exit. It prepares a sign-in for independent work without stopping or launching Codex or replaying a turn. Existing installations share the same local data. This repository currently distributes source only.
+Download the [Windows x64 installer and SHA-256 checksum](https://github.com/YuGaN525/codex-switch-NXT/releases/latest). This build is unsigned. Exit Svichka from the tray before starting NXT. They use separate install folders but share account data.
+
+codex-switch-NXT is an MIT-licensed Windows fork of Svichka. Under **Settings → Chats → Profile rotation**, select authorized profiles in order and save. Rotation is off by default. The worker needs a fresh exhausted reading both before and after a natural Codex exit. It prepares a sign-in for independent work without stopping or launching Codex or replaying a turn.

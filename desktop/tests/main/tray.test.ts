@@ -19,9 +19,9 @@ const update: UpdateState = {
 }
 
 it.each([
-  { language: 'ru', open: 'Открыть Svichka', quit: 'Завершить Svichka' },
-  { language: 'en', open: 'Open Svichka', quit: 'Quit Svichka' },
-  { language: 'zh', open: '打开 Svichka', quit: '退出 Svichka' }
+  { language: 'ru', open: 'Открыть codex-switch-NXT', quit: 'Завершить codex-switch-NXT' },
+  { language: 'en', open: 'Open codex-switch-NXT', quit: 'Quit codex-switch-NXT' },
+  { language: 'zh', open: '打开 codex-switch-NXT', quit: '退出 codex-switch-NXT' }
 ] as const)('uses the product name in the $language tray menu', ({ language, open, quit }) => {
   const actions = {
     applyUpdate: vi.fn(), checkUpdate: vi.fn(), open: vi.fn(), quit: vi.fn(), refresh: vi.fn(), updateState: () => update

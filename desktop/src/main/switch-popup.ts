@@ -37,6 +37,6 @@ export function switchPopupHtml(n: SwitchPopupContent, tr: Translator) {
     .clock b:before{content:counter(secs)}@keyframes tick{to{--remaining:0}}
     .track{height:3px;margin-top:7px;background:#4b403a}.track i{display:block;height:100%;background:#ffac78;
     transform:scaleX(${fraction});transform-origin:left;animation:drain ${remaining}ms linear forwards}@keyframes drain{to{transform:scaleX(0)}}</style>
-    <header>Svichka <a href="https://notice.invalid/close" aria-label="${escape(tr('common.closeNotice'))}">×</a></header>
+    <header>codex-switch-NXT <a href="https://notice.invalid/close" aria-label="${escape(tr('common.closeNotice'))}">×</a></header>
     <h1>${escape(n.text)}</h1>${n.detail ? '<p>' + escape(n.detail) + '</p>' : ''}${countdown}${details}`
 }

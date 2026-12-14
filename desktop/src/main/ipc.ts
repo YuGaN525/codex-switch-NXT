@@ -34,7 +34,7 @@ export function registerIpc(backend: BackendClient, updates: UpdateManager, trus
     if (!Array.isArray(names) || names.length < 1 || names.length > 1000 ||
         names.some(n => typeof n !== 'string' || n.length < 1 || n.length > 200 || /[\u0000-\u001f\u007f\\/]/.test(n)) || new Set(names).size !== names.length)
       throw new Error('transfer.invalidSelection')
-    const result = await dialog.showSaveDialog({ defaultPath: 'Svichka.codexprofiles', filters: [{ name: translator()('window.profilesFile'), extensions: ['codexprofiles'] }], properties: ['dontAddToRecent'] })
+    const result = await dialog.showSaveDialog({ defaultPath: 'codex-switch-NXT.codexprofiles', filters: [{ name: translator()('window.profilesFile'), extensions: ['codexprofiles'] }], properties: ['dontAddToRecent'] })
     if (result.canceled || !result.filePath) return { canceled: true }
     const response = await backend.invoke<{count: number}>('exportProfiles', { names, password, path: result.filePath })
     return response.ok ? { canceled: false, count: response.data?.count } : { canceled: false, error: response.error }
@@ -81,7 +81,7 @@ export function registerIpc(backend: BackendClient, updates: UpdateManager, trus
   ipcMain.handle(IPC_SAVE_LOGS, async (event) => {
     assertTrusted(event, trustedEntryUrl)
     const destination = await dialog.showSaveDialog({
-      defaultPath: 'svichka-log.jsonl',
+      defaultPath: 'codex-switch-NXT-log.jsonl',
       filters: [{ name: translator()('window.logFile'), extensions: ['jsonl'] }],
       properties: ['dontAddToRecent']
     })

@@ -31,7 +31,7 @@ const statusTimeout = 45_000
 const dataRoot = () => process.env.CODEX_SWITCHER_DATA_DIR || join(app.getPath('appData'), 'CodexAccountSwitcher')
 const root = () => {
   if (!process.env.LOCALAPPDATA) throw new Error('No local update storage')
-  return join(process.env.LOCALAPPDATA, 'CodexAccountSwitcher', 'updates')
+  return join(process.env.LOCALAPPDATA, 'codex-switch-NXT', 'updates')
 }
 const session = (id: string) => join(root(), 'session-' + id)
 const marker = (folder: string, name: string) => writeFile(join(folder, name), '', { flag: 'wx' })

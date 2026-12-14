@@ -97,8 +97,8 @@ const test = base.extend<{ fixture: Fixture; releaseFeed: boolean; resetFeed: bo
       // Cold startup opens the window before the test backend finishes opening the new database.
       await expect(page.getByRole('heading', { name: 'Аккаунты Codex', exact: true })).toBeVisible({ timeout: 20_000 })
       await expect(page).toHaveURL(pathToFileURL(join(desktop, 'out', 'renderer', 'index.html')).href)
-      await expect(page).toHaveTitle('Svichka')
-      await expect(page.getByRole('img', { name: /^Svichka · Версия / })).toBeVisible()
+      await expect(page).toHaveTitle('codex-switch-NXT')
+      await expect(page.getByRole('img', { name: /^codex-switch-NXT · Версия / })).toBeVisible()
       await expect(page.getByRole('heading', { name: 'Профилей пока нет', exact: true })).toBeVisible()
       const restart = async () => {
         await app.close()
@@ -549,7 +549,7 @@ test('keeps switcher running after closing to tray and restores the same setting
   await expect.poll(() => app.windows().length).toBe(0)
   const [reopened] = await Promise.all([
     app.waitForEvent('window'),
-    app.evaluate(({ app }) => { app.emit('second-instance', {}, ['Svichka.exe'], '', {}) })
+    app.evaluate(({ app }) => { app.emit('second-instance', {}, ['codex-switch-NXT.exe'], '', {}) })
   ])
   const secondWindowId = await (await app.browserWindow(reopened)).evaluate(window => window.id)
   expect(secondWindowId).not.toBe(firstWindowId)
@@ -570,10 +570,10 @@ test.describe('update from the normal app route', () => {
   test.use({ releaseFeed: true })
   test('pins an authenticated release without downloading until Update is clicked', async ({ fixture: { page, root }, downloads }) => {
     const notice = page.getByRole('region', { name: 'Уведомления' })
-    await expect(notice.getByText('Вышла новая версия Svichka 99.0.1')).toBeVisible()
+    await expect(notice.getByText('Вышла новая версия codex-switch-NXT 99.0.1')).toBeVisible()
     await page.clock.install()
     await page.clock.fastForward(21_000)
-    await expect(notice.getByText('Вышла новая версия Svichka 99.0.1')).toBeVisible()
+    await expect(notice.getByText('Вышла новая версия codex-switch-NXT 99.0.1')).toBeVisible()
     expect(downloads).toEqual([])
     await notice.getByRole('button', { name: 'Закрыть уведомление' }).click()
     await expect(notice).toHaveCount(0)

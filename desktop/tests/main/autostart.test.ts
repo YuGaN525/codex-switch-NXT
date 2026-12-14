@@ -1,12 +1,9 @@
 import { expect, it, vi } from 'vitest'
-import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { autostartArgument, autostartMatches, autostartName, clearAutostart, syncAutostart } from '../../src/main/autostart'
 import { defaultWindowBehavior, isWindowBehavior } from '../../src/shared/contracts'
 
-const original = 'X:\\Original\\Svichka.exe'
-const moved = 'X:\\Moved\\Svichka.exe'
+const original = 'X:\\Original\\codex-switch-NXT.exe'
+const moved = 'X:\\Moved\\codex-switch-NXT.exe'
 function setup(entries: { path: string; args?: string[]; scope?: 'user' | 'machine'; enabled?: boolean; name?: string }[]) {
   return {
     readEntries: async () => entries.map(e => ({
@@ -37,18 +34,18 @@ it('avoids touching correct entries on startup, including user-disabled entries'
   expect(app.setLoginItemSettings).not.toHaveBeenCalled()
 })
 
-it('replaces its legacy login item without enabling an entry disabled by Windows', async () => {
-  const legacy = 'X:\\Moved\\Codex Account Switcher.exe'
-  const app = setup([{ name: 'CodexAccountSwitcher', path: legacy, enabled: false }])
-
-  await syncAutostart(app, moved, true)
-
-  expect(app.setLoginItemSettings).toHaveBeenNthCalledWith(1, {
-    name: 'Svichka', path: moved, args: [autostartArgument], openAtLogin: true, enabled: false
+it.each(['Svichka', 'CodexAccountSwitcher'])('leaves %s startup entries untouched', async name => {
+  const path = 'X:/Original/' + (name === 'Svichka' ? 'Svichka' : 'Codex Account Switcher') + '.exe'
+  const app = setup([{ name, path, enabled: false }])
+  await syncAutostart(app, moved, false)
+  expect(app.setLoginItemSettings).not.toHaveBeenCalled()
+  await syncAutostart(app, moved, true, true)
+  expect(app.setLoginItemSettings).toHaveBeenCalledExactlyOnceWith({
+    name: 'codex-switch-NXT', path: moved, args: [autostartArgument], openAtLogin: true, enabled: true
   })
-  expect(app.setLoginItemSettings).toHaveBeenNthCalledWith(2, expect.objectContaining({
-    name: 'CodexAccountSwitcher', path: legacy, openAtLogin: false
-  }))
+  await clearAutostart(app, moved)
+  expect(app.setLoginItemSettings).toHaveBeenCalledTimes(1)
+  expect(await autostartMatches(app, moved, false)).toBe(true)
 })
 
 it('ignores a similarly named login item targeting another executable', async () => {
@@ -57,23 +54,6 @@ it('ignores a similarly named login item targeting another executable', async ()
   await syncAutostart(app, moved, false)
 
   expect(app.setLoginItemSettings).not.toHaveBeenCalled()
-})
-
-it('preserves an existing portable login item until the new edition is explicitly selected', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'svichka-startup-'))
-  const legacy = join(directory, 'Codex Account Switcher.exe')
-  writeFileSync(legacy, '')
-  try {
-    const app = setup([{ name: 'CodexAccountSwitcher', path: legacy }])
-    await syncAutostart(app, moved, true)
-    expect(app.setLoginItemSettings).not.toHaveBeenCalled()
-    await syncAutostart(app, moved, true, true)
-    expect(app.setLoginItemSettings).toHaveBeenNthCalledWith(1, expect.objectContaining({ name: 'Svichka', path: moved, openAtLogin: true }))
-    expect(app.setLoginItemSettings).toHaveBeenNthCalledWith(2, expect.objectContaining({ name: 'CodexAccountSwitcher', path: legacy, openAtLogin: false }))
-  } finally {
-    unlinkSync(legacy)
-    rmdirSync(directory)
-  }
 })
 
 it('allows explicit enable and disable and protects another installed edition during uninstall', async () => {
@@ -92,27 +72,6 @@ it('does not remove a machine startup item, another value name, or arguments unr
   await syncAutostart(app, moved, false)
   await syncAutostart(app, moved, true, true)
   expect(app.setLoginItemSettings).not.toHaveBeenCalled()
-})
-
-it('explicitly disables the owned legacy item while preserving a foreign Svichka command', async () => {
-  const foreign = { path: moved, args: ['--unrelated'] }
-  const legacy = { name: 'CodexAccountSwitcher', path: 'X:\\Moved\\Codex Account Switcher.exe' }
-  const entries = [foreign, legacy]
-  const app = setup(entries)
-
-  await syncAutostart(app, moved, false)
-  await syncAutostart(app, moved, true, true)
-  expect(app.setLoginItemSettings).not.toHaveBeenCalled()
-
-  await syncAutostart(app, moved, false, true)
-  expect(app.setLoginItemSettings).toHaveBeenCalledTimes(1)
-  expect(app.setLoginItemSettings).toHaveBeenCalledWith({
-    name: legacy.name, path: legacy.path, args: [autostartArgument], openAtLogin: false, enabled: false
-  })
-  // setLoginItemSettings returns void even if Windows silently leaves the value in place.
-  expect(await autostartMatches(app, moved, false)).toBe(false)
-  entries.pop()
-  expect(await autostartMatches(app, moved, false)).toBe(true)
 })
 
 it('leaves a foreign legacy command alone and does not count it as an enabled Switcher', async () => {

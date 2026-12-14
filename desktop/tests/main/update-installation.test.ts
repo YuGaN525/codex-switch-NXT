@@ -24,7 +24,7 @@ describe('Windows installer identity', () => {
     const folder = 'C:\\Users\\' + 'owner'.repeat(7) + '\\AppData\\Local\\CodexAccountSwitcher\\updates\\session-' + 'e'.repeat(32)
     const directory = 'C:\\Program Files\\' + 's'.repeat(198)
     const target = identifyInstallation(join(directory, executableName), 'x64',
-      [{ ...nsis, directory, uninstaller: join(directory, 'Uninstall Svichka.exe') }])
+      [{ ...nsis, directory, uninstaller: join(directory, 'Uninstall codex-switch-NXT.exe') }])
     const packageFile = (version: string, subfolder: string, hashes: string[]) => {
       const name = `Svichka-${version}-x64-Setup.exe`
       return { path: join(folder, subfolder, name), candidate: { version, date: null,
@@ -79,7 +79,7 @@ describe('Windows installer identity', () => {
     expect(installerArguments(selected, 'C:\\downloads\\installer.exe')).toBe('/S --updated /allusers /D=' + directory)
   })
 
-  it.each(['Uninstall Svichka.exe', 'Uninstall Codex Account Switcher.exe'])('verifies registered machine uninstaller %s', file => {
+  it.each(['Uninstall codex-switch-NXT.exe', 'Uninstall Codex Account Switcher.exe'])('verifies registered machine uninstaller %s', file => {
     const wrong = { ...nsis, uninstaller: 'C:\\foreign\\' + file }
     expect(() => assertMachineNsisTarget(identifyInstallation(executable, 'x64', [wrong]))).toThrow()
     const wrongName = { ...nsis, uninstaller: directory + '\\Uninstall Other.exe' }
@@ -93,7 +93,7 @@ describe('Windows installer identity', () => {
 
   it('pins an unsigned machine uninstaller to the installed package and accepts the new digest only during rollback', async () => {
     const root = await mkdtemp(join(tmpdir(), 'switcher-uninstaller-'))
-    const uninstaller = join(root, 'Uninstall Svichka.exe')
+    const uninstaller = join(root, 'Uninstall codex-switch-NXT.exe')
     const target = identifyInstallation(join(root, executableName), 'ia32', [{ ...nsis, directory: root, uninstaller }])
     const digest = (data: string) => createHash('sha256').update(data).digest('hex')
     const probe = machineNsisTargetProbe(target, [digest('old')], [digest('new')])
@@ -177,7 +177,7 @@ describe('ownership of update files', () => {
   })
 
   it('refuses bogus owned path depths and does not erase an unowned session tree', async () => {
-    expect(ownedPortablePath('Svichka.exe')).toBe(true)
+    expect(ownedPortablePath('codex-switch-NXT.exe')).toBe(true)
     expect(ownedPortablePath('resources/backend/Svichka.Worker.exe')).toBe(true)
     for (const path of ['resources/backend/../../personal.json', 'resources/backend/user.json/extra',
       'resources/app.asar/nested/too/deep', 'resources//not-owned', 'locales/en.pak/extra', 'resources/backend/.json']) {

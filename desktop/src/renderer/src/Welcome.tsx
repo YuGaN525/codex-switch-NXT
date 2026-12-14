@@ -6,9 +6,9 @@ export function Welcome({ ready, upgrade, t }: { ready: boolean; upgrade: boolea
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     if (!ready || !window.codexSwitcher.welcomeEnabled) return
-    const prior = localStorage.getItem('svichka.welcomeVersion')
+    const prior = localStorage.getItem('nxt.welcomeVersion')
     if (prior === version) return
-    const pendingKey = 'svichka.welcomeMode.' + version
+    const pendingKey = 'nxt.welcomeMode.' + version
     const savedMode = localStorage.getItem(pendingKey)
     const nextMode = savedMode === 'first' || savedMode === 'changed'
       ? savedMode
@@ -22,8 +22,8 @@ export function Welcome({ ready, upgrade, t }: { ready: boolean; upgrade: boolea
     return () => dialog?.close()
   }, [mode])
   const close = () => {
-    localStorage.setItem('svichka.welcomeVersion', version)
-    localStorage.removeItem('svichka.welcomeMode.' + version)
+    localStorage.setItem('nxt.welcomeVersion', version)
+    localStorage.removeItem('nxt.welcomeMode.' + version)
     set(null)
   }
   return mode ? (
