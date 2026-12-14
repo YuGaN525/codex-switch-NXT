@@ -147,7 +147,7 @@ function RotationSettings({ data, limits, reloadLimits, t, actions, updateSettin
     if (await actions.run('setQuotaRotation', payload, t('preferences.rotationSaved'))) {
       setSelected(names)
       updateSettings({ rotationProfiles: names, rotationMinimumPercent: minimumPercent, rotationLegacy: false })
-    }
+    } else await reloadLimits()
   }
   return <SettingGroup title={t('preferences.rotation')}>
     <SettingRow title={t('preferences.rotationRule')} description={t('preferences.rotationHelp')}>

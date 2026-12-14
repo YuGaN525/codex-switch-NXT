@@ -14,6 +14,17 @@ internal static class LocalSidebarTransfer
 
     private sealed record Identity(string Account, string Owner, string ReadStateKey);
 
+    // Reuse the same hashed workspace + user key for rotation. Older and
+    // opaque logins may lack readable claims. They can still be enrolled.
+    internal static string? ReadOwnerKey(byte[]? bytes)
+    {
+        try { return ReadIdentity(bytes)?.Owner; }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
     private static Identity? ReadIdentity(byte[]? bytes)
     {
         if (bytes is null) return null;

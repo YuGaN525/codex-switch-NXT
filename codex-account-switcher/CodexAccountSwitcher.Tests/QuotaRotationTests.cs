@@ -104,6 +104,26 @@ public sealed class QuotaRotationTests
     }
 
     [Theory]
+    [InlineData("first", "second", "b")]
+    [InlineData("first", "first", "c")]
+    [InlineData("first", null, "c")]
+    [InlineData(null, "second", "c")]
+    [InlineData(null, null, "c")]
+    public void SharedWorkspaceRequiresDistinctMembersOnlyWhenSwitching(string? source, string? target, string expected)
+    {
+        var policy = new RotationPolicy(Guid.NewGuid(), [
+            new("a", "workspace", source), new("b", "workspace", target), new("c", "outside")], 10);
+        var data = Sample();
+        data["a"] = new(Reading("workspace", 10), "first-auth", true, source);
+        data["b"] = new(Reading("workspace", 55), "second-auth", true, target);
+        data["c"] = new(Reading("outside", 95), "third-auth", true);
+        RotationPlan? Pick() => new QuotaRotation().Observe(policy, "a", "marker", data, true, Now);
+        Assert.Equal(expected, Pick()?.Target);
+        data["b"] = data["b"] with { Version = "first-auth" };
+        Assert.Equal("c", Pick()?.Target);
+    }
+
+    [Theory]
     [InlineData("ok", "b")]
     [InlineData("not-ready", "c")]
     [InlineData("same-account", "c")]
@@ -189,6 +209,12 @@ public sealed class QuotaRotationTests
     [InlineData("subscription-offline")]
     [InlineData("subscription-reauth")]
     [InlineData("subscription-duplicate")]
+    [InlineData("workspace-distinct")]
+    [InlineData("workspace-same-user")]
+    [InlineData("workspace-replaced-target")]
+    [InlineData("workspace-replaced-source")]
+    [InlineData("workspace-renewed-token")]
+    [InlineData("workspace-unknown-user")]
     public async Task IsolatedWorkerUsesOnlyConsentedAccountsAndRespectsDesktopState(string scenario)
     {
         var root = Path.Combine(Path.GetTempPath(), "nxt-rotation-tests", Guid.NewGuid().ToString("N"));
@@ -215,6 +241,28 @@ public sealed class QuotaRotationTests
                 store.Write(b, """{"tokens":{"account_id":"beta","access_token":"fixture.eyJleHAiOjF9.signature"}}"""u8);
             if (scenario == "subscription-duplicate") store.Write(b, Login("alpha"));
             File.WriteAllBytes(layout.AuthJsonPath, Login("alpha"));
+            byte[] WorkspaceLogin(string? member, string token)
+            {
+                var claims = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object>
+                {
+                    ["https://api.openai.com/auth"] = new { chatgpt_user_id = member }
+                });
+                var encoded = Convert.ToBase64String(claims).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                return JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    tokens = new { account_id = "alpha", access_token = token, id_token = $"test.{encoded}.fixture" }
+                });
+            }
+            if (scenario.StartsWith("workspace-"))
+            {
+                var first = WorkspaceLogin("alice", "workspace-source");
+                store.Write(a, first);
+                File.WriteAllBytes(layout.AuthJsonPath, first);
+                store.Write(b, WorkspaceLogin(scenario switch
+                {
+                    "workspace-same-user" => "alice", "workspace-unknown-user" => null, _ => "bob"
+                }, "workspace-target"));
+            }
             void Mark() => File.WriteAllText(layout.ActiveProfilePath,
                 JsonSerializer.Serialize(new ActiveProfileState(a, DateTimeOffset.UtcNow)));
             Mark();
@@ -230,7 +278,33 @@ public sealed class QuotaRotationTests
 
             Assert.Empty(RotationPolicy.Read(database, layout.CodexHome).Members);
             await Poll();
-            Assert.False((await Set(a, a)).Ok);
+            Assert.Equal("preferences.rotationDuplicateProfile", (await Set(a, a)).Error);
+            Assert.Equal("preferences.rotationMissingProfile", (await Set(a, "missing-profile")).Error);
+            if (scenario.StartsWith("workspace-"))
+            {
+                var response = await server.HandleLineAsync(JsonSerializer.Serialize(new
+                {
+                    id = "workspace", command = "setQuotaRotation", payload = new { names = new[] { a, b }, minimumPercent = 10 }
+                }), default);
+                Assert.True(response.Ok, response.Error);
+                var pool = RotationPolicy.Read(database, layout.CodexHome);
+                Assert.Equal(new[] { a, b }, pool.Members.Select(m => m.Name));
+                Assert.Equal(pool.Members[0].Fingerprint, pool.Members[1].Fingerprint);
+                Assert.NotNull(pool.Members[0].OwnerKey);
+                var stored = database.GetSetting(RotationPolicy.Key(layout.CodexHome));
+                Assert.DoesNotContain("alice", stored);
+                Assert.DoesNotContain("workspace-target", stored);
+                processes.Running = false;
+                if (scenario == "workspace-replaced-target") store.Write(b, WorkspaceLogin("carol", "workspace-target"));
+                if (scenario == "workspace-replaced-source") File.WriteAllBytes(layout.AuthJsonPath, WorkspaceLogin("carol", "workspace-source"));
+                if (scenario == "workspace-renewed-token") store.Write(b, WorkspaceLogin("bob", "workspace-target-renewed"));
+                await UsageRefreshWorker.RefreshAsync(database, layout, service, files, http, default, new QuotaRotation(), poolOnly: true);
+                var switchedUser = scenario is "workspace-distinct" or "workspace-renewed-token";
+                Assert.Equal(switchedUser ? b : a, service.ReadActiveProfile());
+                Assert.Equal(switchedUser ? 1 : 0, service.ListAuthBackups().Count);
+                Assert.Equal(0, processes.Commands);
+                return;
+            }
             if (scenario.StartsWith("subscription-"))
             {
                 Task<DesktopBridgeResponse> SavePool(params string[] names) => server.HandleLineAsync(
@@ -249,9 +323,11 @@ public sealed class QuotaRotationTests
                 var limits = Assert.IsType<DesktopLimitDto[]>(response.Data);
                 var eligible = scenario is not ("subscription-free" or "subscription-unknown" or "subscription-changed");
                 Assert.Equal(eligible, limits.Single(x => x.Name == b).CanJoinRotation);
-                var accepted = eligible && scenario != "subscription-duplicate";
-                Assert.Equal(accepted, (await SavePool(a, b)).Ok);
-                Assert.Equal(accepted ? 2 : 1, RotationPolicy.Read(database, layout.CodexHome).Members.Length);
+                var submission = await SavePool(a, b);
+                Assert.Equal(eligible, submission.Ok);
+                if (!eligible) Assert.Equal(scenario == "subscription-changed"
+                    ? "preferences.rotationLoginChanged" : "preferences.rotationNoSubscription", submission.Error);
+                Assert.Equal(eligible ? 2 : 1, RotationPolicy.Read(database, layout.CodexHome).Members.Length);
                 if (scenario == "subscription-only") handler.TargetPlan = "free";
                 await Poll();
                 Assert.Equal(a, service.ReadActiveProfile());
@@ -394,6 +470,7 @@ public sealed class QuotaRotationTests
             if (Offline) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
             if (Unauthorized) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
             var id = request.Headers.GetValues("ChatGPT-Account-Id").Single();
+            var target = id != "alpha" || request.Headers.Authorization?.Parameter?.StartsWith("workspace-target") == true;
             if (id == "alpha") DuringFetch?.Invoke();
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
@@ -402,7 +479,7 @@ public sealed class QuotaRotationTests
                     plan_type = id == "alpha" ? "plus" : TargetPlan,
                     rate_limit = new
                     {
-                        primary_window = new { used_percent = 100 - (id == "alpha" ? Left : TargetLeft),
+                        primary_window = new { used_percent = 100 - (target ? TargetLeft : Left),
                             limit_window_seconds = 18000, reset_at = Now.AddHours(2).ToUnixTimeSeconds() }
                     }
                 }))

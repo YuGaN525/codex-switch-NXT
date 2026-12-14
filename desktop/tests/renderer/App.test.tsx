@@ -58,6 +58,24 @@ const subscribed = { name: active.name, displayName: active.displayName, success
   canJoinRotation: true, fiveHour: null, weekly: null, fetchedAt: null, error: null }
 
 describe('App', () => {
+  it('submits all seven subscribed profiles in selection order, even with identical labels and plans', async () => {
+    const profiles = Array.from({ length: 7 }, (_, i) =>
+      ({ ...active, name: 'member-' + i, displayName: 'Workspace', active: i === 0 }))
+    const limits = profiles.map(({ name, displayName }) => ({ ...subscribed, name, displayName, planName: 'Business' }))
+    const { invoke } = setup(command => command === 'getLimits' ? limits : undefined,
+      { ...bootstrap, profiles, limits, settings: { language: 'en', theme: 'light' } })
+    await clickNav('Settings')
+    selectTab('Chats')
+    const switches = screen.getAllByRole('switch', { name: 'Workspace' })
+    const order = [3, 1, 6, 0, 2, 4, 5]
+    for (const i of order) fireEvent.click(switches[i])
+    fireEvent.click(screen.getByRole('button', { name: 'Save and enable rotation' }))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('setQuotaRotation', {
+      names: order.map(i => profiles[i].name), minimumPercent: 10
+    }))
+    expect(await screen.findByRole('button', { name: 'Disable rotation' })).toBeEnabled()
+  })
+
   it('allows a single confirmed subscription with expired credentials and no usage', async () => {
     const limits = [{ ...subscribed, success: false, error: 'offline' },
       { ...subscribed, name: 'free', planName: 'Free', canJoinRotation: false },

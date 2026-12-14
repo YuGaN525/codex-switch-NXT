@@ -4,9 +4,13 @@ using System.Text.Json;
 
 namespace CodexAccountSwitcher.Core;
 
-// Names are local profile IDs. Bind membership to an account too, so replacing a
-// saved sign-in cannot silently enrol a different user in a background switch.
-internal sealed record RotationMember(string Name, string Fingerprint);
+// A workspace account_id can be shared by several users. Profile names identify
+// pool entries. Bind to the workspace and, when available, the individual owner.
+internal sealed record RotationMember(string Name, string Fingerprint, string? OwnerKey = null)
+{
+    internal bool Matches(RotationReading reading) =>
+        Fingerprint == reading.Usage.AccountFingerprint && (OwnerKey is null || OwnerKey == reading.OwnerKey);
+}
 internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members, int? MinimumPercent = null)
 {
     // Missing in 4.1.1. Never grant permission to restart an idle desktop on upgrade.
@@ -26,7 +30,6 @@ internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members, i
                     value.MinimumPercent is null or (>= 0 and <= 99) &&
                     value.Members.All(m => m is not null && !string.IsNullOrWhiteSpace(m.Name) &&
                         !string.IsNullOrWhiteSpace(m.Fingerprint)) &&
-                    value.Members.DistinctBy(m => m.Fingerprint).Count() == value.Members.Length &&
                     value.Members.DistinctBy(m => m.Name, StringComparer.OrdinalIgnoreCase).Count() == value.Members.Length)
                     return value;
             }
@@ -47,29 +50,39 @@ internal sealed record RotationPolicy(Guid Revision, RotationMember[] Members, i
         if (names.Length == 0) { db.SetSetting(key, ""); return; }
         if (minimumPercent is < 0 or > 99)
             throw new ArgumentException("preferences.rotationRange");
-        if (names.Length > 256 || names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length)
+        if (names.Length > 256)
             throw new ArgumentException("preferences.rotationInvalid");
+        if (names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length)
+            throw new ArgumentException("preferences.rotationDuplicateProfile");
 
         var profiles = switcher.ListProfiles().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
-        if (names.Any(name => !profiles.Contains(name))) throw new ArgumentException("preferences.rotationInvalid");
+        if (names.Any(name => !profiles.Contains(name))) throw new ArgumentException("preferences.rotationMissingProfile");
         var active = switcher.ReadActiveProfile();
         var credentials = new ProfileCredentialStore(layout, files);
+        var bindings = names.ToDictionary(name => name, name =>
+            UsageRefreshWorker.ReadRotationBinding(name, layout, active, credentials, files), StringComparer.OrdinalIgnoreCase);
         var cached = db.ReadLimits(layout.CodexHome, name =>
-            names.Contains(name)
-                ? UsageRefreshWorker.ReadCredentialVersion(name, layout, active, credentials, files) : "");
+            bindings.TryGetValue(name, out var binding) ? binding.Version : "");
         var members = new List<RotationMember>();
         foreach (var name in names)
         {
-            if (!cached.TryGetValue(name, out var data) || !CanJoin(data) ||
-                members.Any(m => m.Fingerprint == data.AccountFingerprint))
-                throw new ArgumentException("preferences.rotationInvalid");
-            members.Add(new(name, data.AccountFingerprint!));
+            if (!cached.TryGetValue(name, out var data))
+                throw new ArgumentException("preferences.rotationLoginChanged");
+            if (!CanJoin(data)) throw new ArgumentException("preferences.rotationNoSubscription");
+            members.Add(new(name, data.AccountFingerprint!, bindings[name].OwnerKey));
         }
         db.SetSetting(key, JsonSerializer.Serialize(new RotationPolicy(Guid.NewGuid(), members.ToArray(), minimumPercent)));
     }
 }
 
-internal sealed record RotationReading(CodexUsageResult Usage, string Version, bool Ready);
+internal sealed record RotationReading(CodexUsageResult Usage, string Version, bool Ready, string? OwnerKey = null)
+{
+    // Duplicate sign-ins may be saved. Skip them at switch time. Within one
+    // workspace only two independently identified members can rotate.
+    internal bool IsDifferentLogin(RotationReading other) =>
+        Version != other.Version && (Usage.AccountFingerprint != other.Usage.AccountFingerprint ||
+            OwnerKey is not null && other.OwnerKey is not null && OwnerKey != other.OwnerKey);
+}
 internal sealed record RotationPlan(string Source, string Target, string SourceVersion, string TargetVersion,
     string Marker, DateTimeOffset ValidUntil, CodexDesktopInstance? Desktop = null);
 
@@ -104,7 +117,7 @@ internal sealed class QuotaRotation
         var minimum = policy.MinimumPercent ?? 0;
         var i = Array.FindIndex(ring, m => m.Name == active);
         if (i < 0 || !fresh.TryGetValue(active, out var current) || !current.Ready ||
-            current.Usage.AccountFingerprint != ring[i].Fingerprint ||
+            !ring[i].Matches(current) ||
             AtOrBelowMinimum(current.Usage, now, minimum) != true)
             return null;
         if (policy.Legacy)
@@ -121,9 +134,8 @@ internal sealed class QuotaRotation
         for (var offset = 1; offset < ring.Length; ++offset)
         {
             var candidate = ring[(i + offset) % ring.Length];
-            if (candidate.Fingerprint != current.Usage.AccountFingerprint &&
-                fresh.TryGetValue(candidate.Name, out var next) && next.Ready &&
-                next.Usage.AccountFingerprint == candidate.Fingerprint &&
+            if (fresh.TryGetValue(candidate.Name, out var next) && next.Ready &&
+                candidate.Matches(next) && current.IsDifferentLogin(next) &&
                 AtOrBelowMinimum(next.Usage, now, minimum) == false)
                 return new(active, candidate.Name, current.Version, next.Version, marker,
                     new[] { ValidUntil(current.Usage), ValidUntil(next.Usage) }.Min());

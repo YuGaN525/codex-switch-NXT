@@ -122,8 +122,9 @@ internal static class UsageRefreshWorker
                     if (!sameCredential)
                         continue;
                     database.SaveLimits(layout.CodexHome, input.Name, input.Version, data, retainPrior: data.Retryable);
-                    if (rotation is not null)
-                        fresh[input.Name] = new(data, input.Version, readyProfiles.Contains(input.Name));
+                    if (policy is not null && policy.Members.Any(m => m.Name == input.Name))
+                        fresh[input.Name] = new(data, input.Version, readyProfiles.Contains(input.Name),
+                            LocalSidebarTransfer.ReadOwnerKey(input.Bytes));
                     old.TryGetValue(input.Name, out var previous);
                     sampled[input.Name] = new(input.Name, "", input.Bytes != null, previous, data);
                     written++;
@@ -153,6 +154,14 @@ internal static class UsageRefreshWorker
             foreach (var input in inputs)
                 Zero(input.Bytes);
         }
+    }
+
+    internal static (string Version, string? OwnerKey) ReadRotationBinding(string name, CodexHomeLayout layout,
+        string? active, ProfileCredentialStore credentials, IFileSystem files)
+    {
+        var input = ReadInput(name, layout, active, credentials, files);
+        try { return (input.Version, LocalSidebarTransfer.ReadOwnerKey(input.Bytes)); }
+        finally { Zero(input.Bytes); }
     }
 
     internal static string ReadCredentialVersion(string name, CodexHomeLayout layout, string? active,
