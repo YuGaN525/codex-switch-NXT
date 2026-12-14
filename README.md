@@ -1,98 +1,70 @@
-# Svichka for Windows
+# codex-switch-NXT
 
-<img src="desktop/src/renderer/src/assets/svichka-graphite.svg" alt="" width="80" height="80">
+Windows 上的 Codex 多账号管理工具。可以查看各账号的剩余额度，手动切换登录，也可以在退出 Codex 后为下一项独立工作准备另一个已授权账号。
 
-[![Latest release](https://img.shields.io/github/v/release/korsun009/app-svichka?display_name=tag)](https://github.com/korsun009/app-svichka/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/korsun009/app-svichka/total)](https://github.com/korsun009/app-svichka/releases)
-[![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)](https://github.com/korsun009/app-svichka/releases/latest)
-[![License: MIT](https://img.shields.io/github/license/korsun009/app-svichka)](LICENSE)
+**Windows 10 / 11** · **中文 / English / Русский** · [MIT 许可证](LICENSE) · [问题反馈](https://github.com/YuGaN525/codex-switch-NXT/issues)
 
-[Русский](docs/ru/README.md) | **English** | [中文](docs/zh/README.md)
+> 目前提供源码。NXT 基于 [korsun009/app-svichka](https://github.com/korsun009/app-svichka) 的 Svichka 4.1.0，保留原作者 Korsun 的版权声明与提交历史。上游安装包不含 NXT 改动。项目由社区维护，与 OpenAI 无隶属关系。
 
-Svichka is an open-source Windows desktop app for safely switching between multiple OpenAI Codex accounts, viewing 5-hour, weekly, and monthly usage limits, and connecting authorized API clients. It keeps one shared Codex Home for chats, projects, MCP servers, plugins, skills, and settings and carries the local sidebar layout when switching saved sign-ins.
+## 开启或关闭轮换
 
-Developed by **`korsyn.<div>`**. [korsyn.net](https://korsyn.net/)
+轮换默认关闭。使用自己的账号或已获得授权的账号，遵守适用的[服务条款](https://openai.com/policies/terms-of-use/)和组织权限。各账号的额度与访问范围保持独立。请勿使用此功能规避限制。
 
-Svichka 4.1.0 is in development on this branch. [Changes in 4.1.0](docs/RELEASE_NOTES_4.1.0.md).
+1. 在应用中添加账号，完成登录并刷新各账号的额度。
+2. 进入 **设置 → 聊天 → 账号轮换**。按期望的顺序勾选至少两个不同的账号，序号代表轮换顺序。
+3. 点击 **保存并启用轮换**。保留 NXT 后台进程，允许它在 Codex 运行时读取额度。
+4. 完成本次工作，正常退出 Codex。后台确认满足条件后会准备下一次登录。下次打开 Codex 前请核对当前账号及工作区。
+5. 随时可在同一页面点击 **停用轮换**。变更账号、登录身份或 Codex Home 后，请重新检查所选列表。
 
-## 4.1.0 Windows packages
+### 触发规则
 
-Download assets from [GitHub Releases](https://github.com/korsun009/app-svichka/releases/latest) and verify them with `SHA256SUMS.txt`.
+| 情况 | 行为 |
+| --- | --- |
+| Codex 正在运行 | 记录已耗尽的有效额度读数，保留当前账号和窗口 |
+| 检测到 Codex 已退出 | 在 8 分钟内再次确认同一账号的 5 小时、周或月额度中至少一项为零，才按序检查候选账号 |
+| 候选账号不可用 | 跳过未授权、身份不符、登录异常、额度用尽或读数不完整的账号，到达列表末尾后从头检查 |
+| 网络错误、HTTP 429、读数超过 90 秒或重置时间已过 | 不使用旧缓存作出切换决定 |
+| 全部候选都不可用，或正在添加账号 | 保留原登录 |
+| 已尝试切换 | 进入 10 分钟冷却。后台持续关闭期间不重复切换 |
 
-| Windows | Universal EXE installer | Architecture installer | MSI | Portable |
-| --- | --- | --- | --- | --- |
-| 10/11 x64 | `Svichka-4.1.0-Setup.exe` | `Svichka-4.1.0-x64-Setup.exe` | `Svichka-4.1.0-x64-Setup.msi` | `Svichka-4.1.0-x64-Portable.zip` |
-| 10 x86 | `Svichka-4.1.0-Setup.exe` | `Svichka-4.1.0-ia32-Setup.exe` | `Svichka-4.1.0-ia32-Setup.msi` | `Svichka-4.1.0-ia32-Portable.zip` |
+常规后台刷新间隔约为 5 分钟。启动 NXT 时 Codex 已关闭、退出前未采到耗尽状态、或退出后立刻重新打开 Codex，都可能让本次轮换跳过。轮换不会强制退出或启动 Codex，不会发送续接消息，也不会主动搬移草稿或侧边栏。手动切换仍使用上游的独立流程。
 
-`ia32` is the Electron name for 32-bit x86 Windows. The self-contained builds do not require a separate .NET installation. macOS, Linux, Windows 8, and Windows 8.1 are not supported.
+## 数据和隐私
 
-> To upgrade an existing EXE or MSI installation, close the app and run the matching Svichka installer in the same scope. For portable use, unpack the new ZIP into a separate folder and open Svichka.exe. Your profiles are shared with the previous version.
+- 已保存的凭据和备份由 Windows DPAPI 绑定到当前系统用户。自动切换会更新所选 Codex Home 的当前登录文件并验证备份。
+- 轮换名单按 Codex Home 单独保存，用账号指纹核对身份。只有本机设置界面可以配置名单，远程 API 没有新增轮换权限。
+- 多个账号共用本机 Codex Home。需要严格隔离项目和聊天数据时，请分开使用系统用户或工作目录。
+- 请勿在 Issue、提交、截图中包含登录文件、配置归档、令牌或本地数据库。详见 [SECURITY.md](SECURITY.md)。
 
-## Features
+## 从源码验证
 
-- Add, rename, remove, and switch Codex account profiles from a Russian, English, or Chinese interface.
-- Keep chats, projects, sessions, MCP servers, plugins, skills, and tool configuration shared in one `.codex` directory.
-- Encrypt saved profile credentials with Windows DPAPI for the current Windows user.
-- Validate `auth.json`, create an encrypted backup, and support rollback before replacing the live sign-in.
-- Show 5-hour, weekly, and monthly Codex limits for all saved profiles without displaying bearer tokens.
-- Find and start Codex desktop processes from installed and packaged Windows locations.
-- Store app settings and profile metadata in a local SQLite database.
-- Keep limits and Codex monitoring active from the Windows tray, and export diagnostics from the backups and logs page.
-- Provide scoped local API keys and a self-hosted companion for PCs behind NAT.
-- Support automatic, dark, gray, and light themes.
-
-## Quick Start
-
-1. Install the recommended NSIS `.exe`, install the MSI, or unpack the portable ZIP.
-2. Open **Svichka** and confirm the detected Codex Home folder.
-3. Select **Add account**, enter a display name, and open Codex from the guided flow.
-4. Sign in to the required account in Codex, return to the switcher, and save the sign-in.
-5. Use **Switch** on a profile card. Do not use the normal Codex logout button between saved profiles because logout can revoke the refresh token.
-
-Svichka 4.1 selects an update that matches your installation format and architecture. If an older updater refuses the first upgrade, download the matching 4.1 installer or portable ZIP from GitHub Releases once the release is available.
-
-## Security Model
-
-- Switching a saved profile also merges local projects, chat assignments, pins and sections into its Codex sidebar. Codex keeps its shared chat database and files in place. Cloud projects and cloud chats belong to the signed-in account. Svichka restores supported drafts for local chats, including references to attachments that are still on disk.
-- Saved profile credentials and credential backups are encrypted as `auth.dpapi` with Windows DPAPI `CurrentUser`.
-- A legacy plaintext profile is migrated only after encrypted write, decrypt, validation, and byte comparison succeed; the legacy file is then deleted.
-- DPAPI files are bound to the Windows user profile. Do not sync or copy them to another PC as a credential-transfer mechanism. Profile names may appear on another synchronized PC, but encrypted sign-ins are not portable.
-- Codex sign-ins stay outside the API. Local API keys are stored as hashes, and companion device keys are encrypted with Windows DPAPI.
-- The app does not bypass subscriptions, rate limits, account controls, or OpenAI access rules.
-
-See [SECURITY.md](SECURITY.md) for reporting and deployment boundaries.
-
-## API and outbound connections
-
-Create scoped local keys and manage the loopback port on the API page. For PCs behind NAT, run the matching Linux companion in Docker and pair each PC through an outbound HTTPS connection. [Setup, routes and client authorization](docs/LOCAL_API.md).
-
-## Updates
-
-Svichka is the new name for Codex Account Switcher. The first upgrade to Svichka is manual. Use the same architecture and installer type to replace your current installation. The existing [3.1 upgrade instructions](docs/UPDATES_3.1.md) explain how to identify earlier installation types and where the shared data is stored.
-
-## Community Translations
-
-Community translations are welcome. Fork the repository, edit the language entries in [`desktop/src/renderer/src/locales`](desktop/src/renderer/src/locales), keep the key structure and `{{placeholders}}` aligned with Russian, run the validation commands, and open a pull request. The complete workflow is in [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md).
-
-## Build and Test
-
-Use Windows 10/11, PowerShell 7.4+, .NET 8 SDK, Python 3.11+ and Node.js 22.12+ with the pnpm version pinned in `desktop/package.json`. MSI packaging also uses the Visual Studio C++ Build Tools and Windows SDK for x64 and x86.
+需要 Windows、PowerShell 7.4+、.NET 8 SDK、Node.js 22.12+、Python 3.11+，以及 [desktop/package.json](desktop/package.json) 指定的 pnpm。建议使用较短的工作目录。
 
 ```powershell
+git clone https://github.com/YuGaN525/codex-switch-NXT.git
+Set-Location codex-switch-NXT
+$env:TEMP = node -p "require('fs').realpathSync.native(require('os').tmpdir())"
+$env:TMP = $env:TEMP
 pnpm --dir desktop install --frozen-lockfile
-pwsh -NoProfile -File .\scripts\test-local.ps1
+dotnet test .\codex-account-switcher\CodexAccountSwitcher.Tests\CodexAccountSwitcher.Tests.csproj -c Release
+pnpm --dir desktop typecheck
+pnpm --dir desktop test
+pnpm --dir desktop exec electron-vite build
 ```
 
-To build release packages, run `pwsh -NoProfile -File .\scripts\build-release.ps1`. The build runs the full local test suite.
+完整打包需要安装 Visual Studio C++ Build Tools 和 Windows SDK。运行 `pwsh -NoProfile -File .\scripts\build-release.ps1 -AllowUnsigned` 可以构建本地未签名候选包。打包脚本还会运行 Electron 端到端测试。
 
-The production build rejects unsigned executables by default. `-AllowUnsigned` is reserved for explicit local candidates and does not make them signed.
+本分支沿用了上游的 Svichka 程序名、安装标识和本地数据目录。请勿将测试构建直接覆盖到日常安装。NXT 暂停了内置更新和在线目录轮询，避免误用上游安装包。更新源码请使用本仓库。
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [4.1.0 release notes](docs/RELEASE_NOTES_4.1.0.md).
+## 代码导览
 
-## License
+- [额度判断和轮换顺序](codex-account-switcher/Core/QuotaRotation.cs)
+- [后台刷新](codex-account-switcher/Core/UsageRefreshWorker.cs)
+- [切换、备份与回滚](codex-account-switcher/Core/AccountSwitcherService.cs)
+- [设置界面](desktop/src/renderer/src/SettingsPage.tsx)
+- [隔离测试](codex-account-switcher/CodexAccountSwitcher.Tests/QuotaRotationTests.cs)
+- [贡献指南](CONTRIBUTING.md) · [上游 README 快照](README.upstream.md) · [上游中文说明](docs/zh/README.md)
 
-The [MIT license](LICENSE) allows commercial use, modification, and redistribution. Keep the copyright and license notices with copies or substantial portions of the software.
+## English
 
-## Encrypted profile transfer
-
-In Settings, choose **Export profiles**, select saved accounts, then enter and confirm a password. Move the `.codexprofiles` file to the other computer and choose **Import profiles** there. Imports add profiles without replacing existing accounts or changing the current Codex login. Keep the password separately; it cannot be recovered. Chats, projects and remote-control settings are not included.
+codex-switch-NXT is an MIT-licensed Windows fork of Svichka. Under **Settings → Chats → Profile rotation**, select authorized profiles in order and save. Rotation is off by default. The worker needs a fresh exhausted reading both before and after a natural Codex exit. It prepares a sign-in for independent work without stopping or launching Codex or replaying a turn. Existing installations share the same local data. This repository currently distributes source only.

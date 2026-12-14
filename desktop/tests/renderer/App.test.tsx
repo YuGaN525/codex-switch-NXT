@@ -56,6 +56,22 @@ function selectTab(name: string) {
 const active: ProfileSummary = { name: 'existing', displayName: 'Fixture', active: true, hasCredentials: true, credentialStatus: 'ready' }
 
 describe('App', () => {
+  it('saves explicitly chosen rotation order and allows disabling it', async () => {
+    const { invoke } = setup(undefined, { ...bootstrap, settings: { language: 'en', theme: 'light' },
+      profiles: [active, { ...active, name: 'second', displayName: 'Second', active: false }] })
+    await clickNav('Settings')
+    selectTab('Chats')
+    const save = screen.getByRole('button', { name: 'Save and enable rotation' })
+    expect(save).toBeDisabled()
+    fireEvent.click(screen.getByRole('switch', { name: 'Second' }))
+    expect(save).toBeDisabled()
+    fireEvent.click(screen.getByRole('switch', { name: 'Fixture' }))
+    fireEvent.click(save)
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('setQuotaRotation', { names: ['second', 'existing'] }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable rotation' }))
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('setQuotaRotation', { names: [] }))
+  })
+
   it.each([
     { language: 'ru', settings: 'Настройки', about: 'О приложении', maintenance: 'Обслуживание' },
     { language: 'en', settings: 'Settings', about: 'About', maintenance: 'Maintenance' },

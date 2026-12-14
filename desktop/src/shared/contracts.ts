@@ -35,6 +35,7 @@ export const backendCommands = [
   'setTheme',
   'setWindowBehavior',
   'setContinueActiveChats',
+  'setQuotaRotation',
   'setRealtimeChats',
   'setRetention',
   'openCodex',
@@ -189,6 +190,7 @@ export interface BootstrapData {
     notificationSeconds?: number
     windowBehavior?: WindowBehavior
     continueActiveChats?: boolean
+    rotationProfiles?: string[]
     realtimeChats?: boolean
     pendingProfileLogin?: boolean
     backupDays?: number

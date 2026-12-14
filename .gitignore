@@ -33,6 +33,19 @@ Desktop.ini
 *.user
 *.suo
 *.codexprofiles
+*.dpapi
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite-wal
+*.sqlite-shm
+*.pfx
+*.p12
+*.key
+.env.*
+!.env.example
 
 /AGENTS.md
 /docs/superpowers/plans/

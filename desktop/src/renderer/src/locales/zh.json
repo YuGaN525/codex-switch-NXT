@@ -452,6 +452,13 @@
     }
   },
   "preferences": {
+    "rotation": "账号轮换",
+    "rotationRule": "退出 Codex 后为下一次启动选择账号",
+    "rotationHelp": "按勾选顺序选择至少两个可独立使用的已授权账号，刷新额度后保存。仅当后台在退出前后都确认当前额度用尽时，才会选择下一个可用账号。不会关闭窗口或续接任务。",
+    "rotationOff": "停用轮换",
+    "rotationSave": "保存并启用轮换",
+    "rotationSaved": "已保存账号轮换设置",
+    "rotationInvalid": "请刷新额度并选择至少两个登录有效且不同的账号。",
     "windowsBehavior": "启动与关闭",
     "startAtLogin": "登录 Windows 时启动",
     "loginWindow": "登录 Windows 时",

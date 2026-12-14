@@ -85,6 +85,8 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
           }} />
         </SettingRow>
       </SettingGroup>
+      <RotationSettings key={JSON.stringify([data.diagnostics.codexHome, settings.rotationProfiles])}
+        data={data} actions={actions} updateSettings={updateSettings} t={t} />
     </>}
     {tab === 'storage' && <>
       <SettingGroup title={t('preferences.retention')}>
@@ -120,6 +122,38 @@ export function SettingsPage({ data, runtime, t, actions, refresh, updateSetting
       </SettingGroup>
     </>}
   </section>
+}
+
+function RotationSettings({ data, t, actions, updateSettings }: Pick<Props, 'data' | 't' | 'actions' | 'updateSettings'>) {
+  const saved = data.settings.rotationProfiles ?? []
+  const [selected, setSelected] = useState(saved)
+  const disabled = actions.busy || data.settings.pendingProfileLogin || !data.diagnostics.codexHome
+  const ordered = selected.filter(id => data.profiles.some(p => p.name === id))
+  async function apply(names: string[]) {
+    if (await actions.run('setQuotaRotation', { names }, t('preferences.rotationSaved'))) {
+      setSelected(names)
+      updateSettings({ rotationProfiles: names })
+    }
+  }
+  return <SettingGroup title={t('preferences.rotation')}>
+    <SettingRow title={t('preferences.rotationRule')} description={t('preferences.rotationHelp')}>
+      {saved.length > 0 && <button className="button" disabled={disabled} onClick={() => void apply([])}>
+        {t('preferences.rotationOff')}
+      </button>}
+    </SettingRow>
+    {data.profiles.map(p => {
+      const index = ordered.indexOf(p.name)
+      return <SettingRow key={p.name} title={p.displayName}>
+        {index >= 0 && <span className="status-pill">#{index + 1}</span>}
+        <Toggle label={p.displayName} checked={index >= 0}
+          disabled={disabled || (index < 0 && p.credentialStatus !== 'ready')}
+          change={on => setSelected(on ? [...ordered, p.name] : ordered.filter(id => id !== p.name))} />
+      </SettingRow>
+    })}
+    <div className="settings-footer"><button className="button button--primary"
+      disabled={disabled || ordered.length < 2 || ordered.length > 256}
+      onClick={() => void apply(ordered)}>{t('preferences.rotationSave')}</button></div>
+  </SettingGroup>
 }
 
 function Toggle({ label, checked, disabled, change }: { label: string; checked: boolean; disabled?: boolean; change: (enabled: boolean) => void }) {

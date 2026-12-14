@@ -91,9 +91,9 @@ describe('release configuration', () => {
     expect(config.build.win.signtoolOptions.signingHashAlgorithms).toEqual(['sha256'])
     expect(config.build.win.signtoolOptions.rfc3161TimeStampServer).toBe('http://timestamp.digicert.com')
     expect(config.build.publish).toEqual([
-      expect.objectContaining({ provider: 'github', owner: 'korsun009', repo: 'app-svichka', channel: 'latest', releaseType: 'release' })
+      expect.objectContaining({ provider: 'github', owner: 'YuGaN525', repo: 'codex-switch-NXT', channel: 'latest', releaseType: 'release' })
     ])
-    expect(config.repository.url).toBe('https://github.com/korsun009/app-svichka.git')
+    expect(config.repository.url).toBe('https://github.com/YuGaN525/codex-switch-NXT.git')
   })
 
   it('packages the architecture-matched backend for every supported Windows format', () => {

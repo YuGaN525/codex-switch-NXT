@@ -452,6 +452,13 @@
     }
   },
   "preferences": {
+    "rotation": "Profile rotation",
+    "rotationRule": "Prepare the next sign-in after Codex exits",
+    "rotationHelp": "Select at least two authorized accounts in the order you want and refresh their usage before saving. The worker must confirm an exhausted limit before and after exit. It never closes Codex or resumes a task.",
+    "rotationOff": "Disable rotation",
+    "rotationSave": "Save and enable rotation",
+    "rotationSaved": "Rotation settings saved",
+    "rotationInvalid": "Refresh usage and select at least two different accounts with valid sign-ins.",
     "windowsBehavior": "Startup and closing",
     "startAtLogin": "Start when I sign in to Windows",
     "loginWindow": "When I sign in to Windows",

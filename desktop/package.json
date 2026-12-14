@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/korsun009/app-svichka.git"
+    "url": "https://github.com/YuGaN525/codex-switch-NXT.git"
   },
   "type": "module",
   "packageManager": "pnpm@11.20.0",
@@ -69,8 +69,8 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "korsun009",
-        "repo": "app-svichka",
+        "owner": "YuGaN525",
+        "repo": "codex-switch-NXT",
         "channel": "latest",
         "releaseType": "release"
       }

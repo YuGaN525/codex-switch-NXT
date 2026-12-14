@@ -135,8 +135,10 @@ public sealed partial class AccountSwitcherService
     public Task<SwitchResult> SwitchToAsync(string profileName, CancellationToken cancellationToken)
         => SwitchToAsync(profileName, cancellationToken, null);
 
+    internal bool IsCodexRunning() => _processService.FindRunningCodexProcesses().Count != 0;
+
     internal async Task<SwitchResult> SwitchToAsync(string profileName, CancellationToken cancellationToken,
-        Action<SwitchStatus>? report)
+        Action<SwitchStatus>? report, RotationPlan? rotation = null)
     {
         EnsureBaseRuntimeDirectories();
         using var heldLock = TryLockProfileChange();
@@ -150,6 +152,8 @@ public sealed partial class AccountSwitcherService
         {
             return new SwitchResult(false, null, activeProfileError, null);
         }
+        if (rotation != null && (previousProfile != rotation.Source || profile.Name != rotation.Target ||
+            rotation.Source == rotation.Target || IsCodexRunning())) return ProfileBusy;
         var sameProfile = string.Equals(previousProfile, profile.Name, StringComparison.OrdinalIgnoreCase);
         byte[]? savedTarget = null;
         if (!sameProfile || !_fileSystem.FileExists(_layout.AuthJsonPath))
@@ -195,8 +199,8 @@ public sealed partial class AccountSwitcherService
             var observationDatabase = _profileStore as SqliteAppDatabase;
             observationDatabase?.SetSetting(PendingChatObservation.OwnerKey, observationOwner);
             ChatSessionSnapshot? chatSnapshot = null;
-            var continueChats = _continueChats();
-            var realtimeChats = _realtimeChats();
+            var continueChats = rotation is null && _continueChats();
+            var realtimeChats = rotation is null && _realtimeChats();
             var chatNotice = "";
             string? chatWarning = null;
             ChatContinuationOutcome? chatOutcome = null;
@@ -205,6 +209,7 @@ public sealed partial class AccountSwitcherService
             var wasOpen = _processService is WindowsCodexProcessService
                 ? desktopProcess is not null
                 : _processService.FindRunningCodexProcesses().Count > 0;
+            if (rotation != null && wasOpen) return ProfileBusy;
             if (_chatSessions is not null && wasOpen)
             {
                 var workerDatabase = _useChatCaptureWorker ? _profileStore as SqliteAppDatabase : null;
@@ -231,11 +236,13 @@ public sealed partial class AccountSwitcherService
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
-            try { drafts = ChatMonitorWorker.CaptureDraftsForTransition(_layout.CodexHome); }
+            try { if (rotation is null) drafts = ChatMonitorWorker.CaptureDraftsForTransition(_layout.CodexHome); }
             catch (Exception ex) when (DraftStorageError(ex)) { draftCheckFailed = true; }
             try
             {
-                await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
+                if (rotation is null)
+                    await _processService.StopCodexAsync(TimeSpan.FromSeconds(12), cancellationToken);
+                else if (IsCodexRunning()) return ProfileBusy;
             }
             catch (TimeoutException) when (wasOpen)
             {
@@ -268,6 +275,12 @@ public sealed partial class AccountSwitcherService
             var hasUsableLiveAuth = previousAuth is not null && ProfileAuthentication.CanOpen(previousAuth);
             var targetBytes = sameProfile && hasUsableLiveAuth ? previousAuth!
                 : savedTarget ?? _credentialStore.Read(profile.Name);
+            // A manual sign-in or token refresh can race the earlier network read.
+            if (rotation != null && (!hasUsableLiveAuth || previousMarker is null ||
+                Encoding.UTF8.GetString(previousMarker) != rotation.Marker ||
+                Convert.ToHexString(SHA256.HashData(previousAuth!)) != rotation.SourceVersion ||
+                Convert.ToHexString(SHA256.HashData(targetBytes)) != rotation.TargetVersion))
+                return ProfileBusy;
             if (!ProfileAuthentication.CanOpen(targetBytes))
                 throw new InvalidDataException("Вход профиля не прошёл проверку. Войди в профиль заново.");
             if (!string.IsNullOrWhiteSpace(previousProfile) && hasUsableLiveAuth)
@@ -279,8 +292,27 @@ public sealed partial class AccountSwitcherService
             if (previousAuth is not null && !VerifyAuthBackup(backupDirectory))
                 throw new IOException("Резервная копия входа не прошла проверку.");
             var transferUnread = wasOpen || chatSnapshot is not null || _chatSessions is null && realtimeChats;
-            previousSidebar = NormalizeSidebar(previousAuth, targetBytes, backupDirectory, transferUnread);
-            rendererChanges = TransferSqliteRenderer(previousAuth, targetBytes, backupDirectory, transferUnread);
+            if (rotation is null)
+            {
+                previousSidebar = NormalizeSidebar(previousAuth, targetBytes, backupDirectory, transferUnread);
+                rendererChanges = TransferSqliteRenderer(previousAuth, targetBytes, backupDirectory, transferUnread);
+            }
+            else
+            {
+                // Read the live file directly. The normal usage reader falls back
+                // to a saved profile when the user has just signed out.
+                if (IsCodexRunning() || HasPendingProfileLogin() ||
+                    !_fileSystem.FileExists(_layout.ActiveProfilePath) ||
+                    _fileSystem.ReadAllText(_layout.ActiveProfilePath) != rotation.Marker)
+                    return ProfileBusy;
+                var latest = ReadOptionalFile(_layout.AuthJsonPath);
+                if (latest is null) return ProfileBusy;
+                try
+                {
+                    if (!CryptographicOperations.FixedTimeEquals(latest, previousAuth!)) return ProfileBusy;
+                }
+                finally { CryptographicOperations.ZeroMemory(latest); }
+            }
             if (!ReferenceEquals(previousAuth, targetBytes))
             {
                 authWriteAttempted = true;
@@ -293,6 +325,10 @@ public sealed partial class AccountSwitcherService
                 WriteActiveProfile(profile.Name);
             }
             _chatSessions?.InvalidateColdStart();
+            // Prepare the next independent launch. Never open a window, transfer
+            // drafts or resume an earlier turn on behalf of another account.
+            if (rotation != null)
+                return new SwitchResult(true, profile.Name, "Profile ready for the next launch.", backupDirectory);
             RecoverDrafts(running: false);
             launchAttempted = true;
             await _processService.LaunchFreshCodexAsync(cancellationToken);
@@ -378,7 +414,7 @@ public sealed partial class AccountSwitcherService
                 if (rendererChanges is { Length: > 0 })
                     TryRollback("боковая панель SQLite", () => new SqliteRendererState(_layout.CodexHome).Rollback(rendererChanges), rollbackErrors);
                 RecoverDrafts(running: false);
-                if (rollbackErrors.Count == 0)
+                if (rollbackErrors.Count == 0 && rotation is null)
                 {
                     try
                     {

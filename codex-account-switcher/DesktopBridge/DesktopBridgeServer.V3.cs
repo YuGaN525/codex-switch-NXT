@@ -11,14 +11,14 @@ public sealed partial class DesktopBridgeServer
         "addProfile", "createProfileFromCurrentLogin", "updateProfile", "deleteProfile", "captureProfile", "prepareLogin",
         "beginProfileLogin", "finishProfileLogin", "cancelProfileLogin", "switchProfile",
         "createBackup", "deleteBackup", "restoreBackup", "ensureFileAuth", "openCodex",
-        "setCodexHome", "setRetention", "importProfiles"
+        "setCodexHome", "setRetention", "importProfiles", "setQuotaRotation"
     };
 
     private static readonly HashSet<string> PreventedDuringLogin = new(StringComparer.Ordinal)
     {
         "deleteProfile", "createProfileFromCurrentLogin", "captureProfile", "prepareLogin", "switchProfile", "restoreBackup",
         "setCodexHome", "ensureFileAuth", "importProfiles", "updateProfile", "createBackup",
-        "deleteBackup", "exportProfiles"
+        "deleteBackup", "exportProfiles", "setQuotaRotation"
     };
 
     private static readonly Dictionary<string, OperationEvent> LoggedCommands = new(StringComparer.Ordinal)

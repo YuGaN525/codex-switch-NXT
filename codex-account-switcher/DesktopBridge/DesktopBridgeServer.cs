@@ -41,6 +41,7 @@ public sealed partial class DesktopBridgeServer
         "setLanguage",
         "setTheme",
         "setContinueActiveChats",
+        "setQuotaRotation",
         "openCodex",
         "openConfig",
         "listRemoteConnections",
@@ -313,6 +314,17 @@ public sealed partial class DesktopBridgeServer
         }
 
         var switcher = new AccountSwitcherService(layout, _fileSystem, _processService, _database, chatSessions: _chatSessions);
+        if (command == "setQuotaRotation")
+        {
+            if (payload is not { } options || !options.TryGetProperty("names", out var ids) ||
+                ids.ValueKind != JsonValueKind.Array || ids.GetArrayLength() > 256 ||
+                ids.EnumerateArray().Any(x => x.ValueKind != JsonValueKind.String))
+                throw new ArgumentException("preferences.rotationInvalid");
+            var selected = ids.EnumerateArray().Select(x => x.GetString()!).ToArray();
+            RotationPolicy.Save(_database, layout, switcher, _fileSystem, selected);
+            UsageRefreshWorker.RequestRefresh(_database);
+            return new { rotationProfiles = selected };
+        }
         if (command is "exportProfiles" or "importProfiles")
         {
             try
@@ -461,6 +473,8 @@ public sealed partial class DesktopBridgeServer
             notificationSeconds = ReadNotificationSeconds(),
             windowBehavior = ReadWindowBehavior(),
             continueActiveChats = _database.GetSetting("continueActiveChats") == "true",
+            rotationProfiles = layout is null ? Array.Empty<string>() :
+                RotationPolicy.Read(_database, layout.CodexHome).Members.Select(m => m.Name).ToArray(),
             realtimeChats = _database.GetSetting("realtimeChats") != "false",
             pendingProfileLogin = layout is not null && new AccountSwitcherService(layout, _fileSystem, _processService, _database).HasPendingProfileLogin(),
             backupDays = _database.GetSetting("backupCleanupEnabled") == "false" ? 0 : _database.ReadRetentionDays("backupRetentionDays", 30),

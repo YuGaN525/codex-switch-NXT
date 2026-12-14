@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { compareVersions, MANIFEST_NAME, validVersion, verifyUpdateManifest, type Asset, type InstallationTarget, type UpdateAsset, type SignedManifest } from './update-manifest'
 import { readBlockMap, readBounded, reconstruct, verifyFile, type Baseline, type TransferProgress, type UpdateRequest } from './update-differential'
 
-const repository = 'korsun009/app-svichka'
+const repository = 'YuGaN525/codex-switch-NXT'
 const repositoryPage = `https://github.com/${repository}`
 export const releasePage = `${repositoryPage}/releases`
 export const compatibilityIssuesUrl = `${repositoryPage}/issues`

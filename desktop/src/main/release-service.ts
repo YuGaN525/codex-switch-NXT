@@ -187,7 +187,9 @@ export function createReleaseManager({ bridge, stopForUpdate }: { bridge: Backen
   return new UpdateManager({
     currentVersion,
     ...createReleaseDiscoveryCache(bridge, () => getInstallation(), currentVersion),
-    supported: app.isPackaged && process.platform === 'win32',
+    // Source-only fork. Never offer cached upstream installers to NXT users.
+    // Enable release polling only when NXT has an independent signing key and feed.
+    supported: false,
     discover: async () => { installation = await getInstallation(); return network.discover(installation, currentVersion) },
     handoff: candidate => handoff(candidate, installation!, stopForUpdate),
     refreshCatalog: async () => {

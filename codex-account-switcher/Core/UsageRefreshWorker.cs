@@ -13,6 +13,7 @@ internal static class UsageRefreshWorker
         };
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
         var nextDue = DateTimeOffset.MinValue;
+        var rotation = new QuotaRotation();
         string? lastRequest = null;
         do
         {
@@ -28,13 +29,15 @@ internal static class UsageRefreshWorker
                     var layout = CodexHomeLayout.FromHome(home);
                     var files = new RealFileSystem();
                     var switcher = AccountSwitcherService.CreateDefault(layout, database);
-                    await RefreshAsync(database, layout, switcher, files, client, cancellationToken);
+                    await RefreshAsync(database, layout, switcher, files, client, cancellationToken, rotation);
                 }
+                else rotation.Reset();
                 lastRequest = requested;
                 nextDue = DateTimeOffset.UtcNow.AddMinutes(5);
             }
             catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException)
             {
+                rotation.Reset();
                 DiagnosticLogWorker.Record(database, OperationEvent.LimitsRefresh, OperationResult.Failed);
             }
         } while (await timer.WaitForNextTickAsync(cancellationToken));
@@ -47,16 +50,18 @@ internal static class UsageRefreshWorker
     }
 
     internal static async Task RefreshAsync(SqliteAppDatabase database, CodexHomeLayout layout,
-        AccountSwitcherService switcher, IFileSystem files, HttpClient client, CancellationToken cancellationToken)
+        AccountSwitcherService switcher, IFileSystem files, HttpClient client, CancellationToken cancellationToken,
+        QuotaRotation? rotation = null)
     {
         await using var refreshGuard = await ApplicationOperationGate.AcquireAsync(database, cancellationToken, "limits");
         var credentials = new ProfileCredentialStore(layout, files);
         List<UsageInput> inputs;
+        string? original;
         await using (await ApplicationOperationGate.AcquireAsync(database, cancellationToken))
         {
-            var active = switcher.ReadActiveProfile();
+            original = switcher.ReadActiveProfile();
             inputs = switcher.ListProfiles().Select(profile =>
-                ReadInput(profile.Name, layout, active, credentials, files)).ToList();
+                ReadInput(profile.Name, layout, original, credentials, files)).ToList();
         }
         var usage = new CodexUsageService(client);
         var trackGrants = database.TracksBankedEvents(layout.CodexHome);
@@ -89,7 +94,10 @@ internal static class UsageRefreshWorker
             await using (await ApplicationOperationGate.AcquireAsync(database, cancellationToken))
             {
                 var profileList = switcher.ListProfiles();
-                var currentProfiles = profileList.Select(profile => profile.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var currentProfiles = profileList.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var readyProfiles = profileList.Where(p => p.Readiness == ProfileReadiness.Ready)
+                    .Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var fresh = new Dictionary<string, RotationReading>(StringComparer.OrdinalIgnoreCase);
                 var old = database.ReadLimits(layout.CodexHome);
                 var sampled = new Dictionary<string, ResetSample>(StringComparer.OrdinalIgnoreCase);
                 var active = switcher.ReadActiveProfile();
@@ -103,6 +111,8 @@ internal static class UsageRefreshWorker
                     if (!sameCredential)
                         continue;
                     database.SaveLimits(layout.CodexHome, input.Name, input.Version, data, retainPrior: data.Retryable);
+                    if (rotation is not null)
+                        fresh[input.Name] = new(data, input.Version, readyProfiles.Contains(input.Name));
                     old.TryGetValue(input.Name, out var previous);
                     sampled[input.Name] = new(input.Name, "", input.Bytes != null, previous, data);
                     written++;
@@ -113,6 +123,9 @@ internal static class UsageRefreshWorker
                     ? sample with { DisplayName = p.DisplayName }
                     : new ResetSample(p.Name, p.DisplayName, true, null, null)).ToArray();
                 database.ReconcileResetSamples(layout.CodexHome, samples, DateTimeOffset.UtcNow);
+                if (rotation is not null)
+                    await rotation.AfterRefreshAsync(database, layout, switcher, files,
+                        active == original ? active : null, fresh, cancellationToken);
             }
 
             if (written != 0)
