@@ -14,7 +14,8 @@ internal enum OperationEvent
     SwitchProfile, BeginLogin, FinishLogin, CancelLogin, UpdateProfile, DeleteProfile,
     CreateBackup, RestoreBackup, DeleteBackup, CleanupBackups, LimitsRefresh,
     CreateApiKey, DeleteApiKey, OpenCodex, CodexRunning, CodexClosed, CodexUpdating, ChatCapture,
-    RotationCheck, RotationNoTarget, RotationDeferred, RotationSwitch, RotationContinue
+    RotationCheck, RotationNoTarget, RotationDeferred, RotationSwitch, RotationContinue,
+    RotationWindow, RotationTimeout, RotationBackground, RotationRetry
 }
 
 internal enum OperationResult { Success, Partial, Failed }
@@ -137,6 +138,10 @@ public sealed partial class SqliteAppDatabase
             OperationEvent.RotationDeferred => "rotation.deferred",
             OperationEvent.RotationSwitch => "rotation.switch",
             OperationEvent.RotationContinue => "rotation.continue",
+            OperationEvent.RotationWindow => "rotation.window",
+            OperationEvent.RotationTimeout => "rotation.timeout",
+            OperationEvent.RotationBackground => "rotation.background",
+            OperationEvent.RotationRetry => "rotation.retry",
             OperationEvent.BeginLogin => "profile.login.begin",
             OperationEvent.FinishLogin => "profile.login.finish",
             OperationEvent.CancelLogin => "profile.login.cancel",

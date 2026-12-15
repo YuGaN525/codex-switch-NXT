@@ -4,7 +4,7 @@ Windows 上的 Codex 多账号管理工具。可按账号查看各工作区的�
 
 **Windows 10 / 11** · **中文 / English / Русский** · [MIT 许可证](LICENSE) · [问题反馈](https://github.com/YuGaN525/codex-switch-NXT/issues)
 
-**[下载 Windows x64 安装包 · v4.1.6](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.6/codex-switch-NXT-4.1.6-x64-Setup.exe)** · [校验文件](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.6/SHA256SUMS.txt) · [版本记录](https://github.com/YuGaN525/codex-switch-NXT/releases)
+**[下载 Windows x64 安装包 · v4.1.7](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.7/codex-switch-NXT-4.1.7-x64-Setup.exe)** · [校验文件](https://github.com/YuGaN525/codex-switch-NXT/releases/download/v4.1.7/SHA256SUMS.txt) · [版本记录](https://github.com/YuGaN525/codex-switch-NXT/releases)
 
 ## 安装
 
@@ -12,7 +12,7 @@ Windows 上的 Codex 多账号管理工具。可按账号查看各工作区的�
 2. 下载上面的安装程序和校验文件。此版本未使用 Windows Authenticode 签名。可以在下载目录运行以下命令，对照 `SHA256SUMS.txt` 检查文件完整性。
 
    ```powershell
-   Get-FileHash .\codex-switch-NXT-4.1.6-x64-Setup.exe -Algorithm SHA256
+   Get-FileHash .\codex-switch-NXT-4.1.7-x64-Setup.exe -Algorithm SHA256
    ```
 
 3. 运行安装程序，保留默认的独立安装目录。安装完成后从开始菜单打开 **codex-switch-NXT**。已包含运行环境，无需单独安装 .NET 或 Node.js。
@@ -59,15 +59,17 @@ NXT 拥有独立的安装目录、卸载标识和开机启动设置。内置更�
 | 情况 | 行为 |
 | --- | --- |
 | Codex 已关闭 | 更新登录并保持关闭，下次启动使用新账号 |
-| Codex 正在运行且可确认空闲 | 请求正常关闭窗口，确认原进程退出后备份、切换并重新打开 Codex |
+| Codex 正在运行且可确认空闲 | 请求正常关闭窗口。窗口消失后若原实例仍驻留后台，核对进程身份并结束该实例的残留进程。确认退出后再备份、切换并重新打开 Codex |
 | 有任务在运行 | 默认等待。开启“轮换后自动继续中断的对话”后，可在确认任务可续接时切换 |
 | 等待审批、需要用户输入、状态不明或窗口拒绝关闭 | 暂缓切换，不强制结束原进程 |
 | 当前账号不在池内、账号身份变更或正在添加账号 | 保留原登录，检查登录身份和名单 |
 | 候选账号不可用 | 跳过身份不符、登录异常、额度不足或读数不完整的账号。没有符合条件的账号时保持原登录 |
 | 网络错误、HTTP 429、读数超过 90 秒或重置时间已过 | 不使用旧缓存作出切换决定 |
-| 已尝试切换但未成功 | 等待 10 分钟再尝试，避免反复打扰 |
+| 已尝试切换但未成功 | 最低值模式下，两次尝试至少间隔 60 秒。下一次检查会重新核对额度、登录和对话状态 |
 
 启用最低值规则后，轮换池约每分钟检查一次，所有账号约每 5 分钟刷新一次。保存设置或手动刷新额度也会触发检查。切换取决于最近一次有效读数，可能有延迟。自动轮换不会主动搬移草稿和侧边栏。
+
+从 v4.1.7 起，自动轮换会先等 Codex 正常退出。若关闭窗口后应用仍驻留后台，NXT 会核对进程路径、启动时间和父子关系，只清理本次关闭的 Codex 实例。窗口仍可见、重新打开或进程身份无法确认时，NXT 会停止本次切换。可在 **备份和日志 → 活动日志** 区分后台清理、窗口变化、退出超时和等待重试。
 
 ## 轮换后自动继续中断的对话
 

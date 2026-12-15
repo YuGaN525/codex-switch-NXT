@@ -395,6 +395,10 @@
     "disabled": "已在存储设置中关闭活动日志。",
     "profileSwitch": "切换配置",
     "rotationCheck": "轮换额度检查",
+    "rotationWindow": "轮换时窗口或进程身份变化，已停止切换",
+    "rotationTimeout": "轮换时等待 Codex 退出超时",
+    "rotationBackground": "已清理本次关闭后仍驻留后台的 Codex 进程",
+    "rotationRetry": "轮换等待重试，稍后重新检查额度",
     "rotationNoTarget": "轮换池暂无可切换账号",
     "rotationDeferred": "等待可安全切换的 Codex 窗口和对话状态",
     "rotationSwitch": "自动轮换账号",
@@ -484,7 +488,7 @@
   "preferences": {
     "rotation": "账号轮换",
     "rotationRule": "按剩余额度自动切换",
-    "rotationHelp": "只按勾选顺序切换有订阅的账号。Codex 关闭时保持关闭。任务进行中默认等待，除非启用下方的自动续接。",
+    "rotationHelp": "只按勾选顺序切换有订阅的账号。Codex 关闭时保持关闭。任务进行中默认等待，除非启用下方的自动续接。若窗口关闭后仍驻留后台，会结束已核对身份的原实例。",
     "rotationContinue": "轮换后自动继续中断的对话",
     "rotationContinueHelp": "开启后，即使任务正在运行，达到最低值也会尝试重启 Codex。仅对本次轮换打断的对话，在新账号下发送一次继续指令。新账号可能接触原对话上下文，请只选择有权访问相关内容的账号。等待审批、需要输入或状态不明时暂缓切换。",
     "rotationPool": "轮换池 · 已选 {{count}} 个账号",
@@ -612,8 +616,8 @@
     "snooze": "稍后提醒",
     "welcome": "欢迎使用 codex-switch-NXT",
     "changes": "codex-switch-NXT {{version}} 更新内容",
-    "intro": "可在“设置 → 聊天 → 账号轮换”开启自动续接。轮换前核对运行中的对话，重启后只续接被打断的任务。可在操作日志中检查轮换和续接结果。",
-    "highlights": "可在“设置 → 聊天 → 账号轮换”开启自动续接。轮换前核对运行中的对话，重启后只续接被打断的任务。可在操作日志中检查轮换和续接结果。"
+    "intro": "修复关闭窗口后 Codex 仍在后台运行导致的轮换失败。轮换会核对并清理原实例的残留进程，失败后约一分钟重新检查。",
+    "highlights": "修复关闭窗口后 Codex 仍在后台运行导致的轮换失败。轮换会核对并清理原实例的残留进程，失败后约一分钟重新检查。"
   },
   "backendTransport": {
     "disposed": "后台进程连接已关闭。",
@@ -765,7 +769,7 @@
     "welcome": "欢迎使用 codex-switch-NXT",
     "upgrade": "更新 codex-switch-NXT",
     "about": "安装前请从托盘退出 Svichka。两个程序共用本地账号配置，请保留独立安装目录。",
-    "changes": "可在“设置 → 聊天 → 账号轮换”开启自动续接。轮换前核对运行中的对话，重启后只续接被打断的任务。可在操作日志中检查轮换和续接结果。",
+    "changes": "修复关闭窗口后 Codex 仍在后台运行导致的轮换失败。轮换会核对并清理原实例的残留进程，失败后约一分钟重新检查。",
     "shortcuts": "选择快捷方式",
     "desktop": "桌面",
     "startMenu": "开始菜单",

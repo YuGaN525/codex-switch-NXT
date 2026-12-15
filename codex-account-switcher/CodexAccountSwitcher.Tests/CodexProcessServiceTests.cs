@@ -54,11 +54,12 @@ public sealed class CodexProcessServiceTests
     }
 
     [Fact]
-    public async Task RotationNeverKillsProcessesOrClosesAReusedPid()
+    public async Task RotationNeverKillsAVisibleWindowOrClosesAReusedPid()
     {
         var now = DateTime.UtcNow;
         var inventory = new MutableProcessInventory([CurrentTopology()[0] with { StartedUtc = now }]);
         var controller = new RecordingProcessController(inventory);
+        controller.Windows[100] = 1;
         IRotationProcessService service = new WindowsCodexProcessService(inventory, controller,
             new RecordingCodexAppLauncher(), gracefulCloseDelay: TimeSpan.Zero, pollDelay: TimeSpan.FromMilliseconds(2));
         var timeout = TimeSpan.FromMilliseconds(25);
@@ -67,6 +68,79 @@ public sealed class CodexProcessServiceTests
         Assert.False(await service.TryCloseForRotationAsync(new(100, now), timeout, default));
         Assert.Equal(["close:100"], controller.Operations);
         Assert.Single(inventory.Capture());
+    }
+
+    [Theory]
+    [InlineData("tray")]
+    [InlineData("natural")]
+    [InlineData("helper")]
+    [InlineData("reopened")]
+    [InlineData("replacement")]
+    [InlineData("late-window")]
+    [InlineData("late-helper")]
+    [InlineData("separate-server")]
+    [InlineData("second-root")]
+    [InlineData("reused-pid")]
+    [InlineData("no-identity")]
+    [InlineData("refused")]
+    [InlineData("missing-window")]
+    [InlineData("reopened-at-stop")]
+    public async Task RotationWaitsForExitAndOnlyReclaimsVerifiedBackgroundProcesses(string scenario)
+    {
+        var now = DateTime.UtcNow;
+        var initial = CurrentTopology().Select(p => p with { StartedUtc = now }).ToArray();
+        var inventory = new MutableProcessInventory(initial);
+        var controller = new RecordingProcessController(inventory) { RefuseClose = scenario == "refused" };
+        if (scenario != "missing-window") controller.Windows[100] = 1;
+        if (scenario == "no-identity") controller.NoIdentity.Add(100);
+        if (scenario == "second-root") inventory.Add(initial[0] with { ProcessId = 900 });
+        // A user tool can be a descendant but never belongs to the app package.
+        inventory.Add(initial[5] with { ProcessId = 800, ParentProcessId = 102, ExecutablePath = @"C:\Tools\terminal.exe" });
+        if (scenario == "reopened-at-stop") controller.BeforeReclaim = () => controller.Windows[100] = 2;
+        inventory.OnCapture = count =>
+        {
+            if (count == 3 && scenario == "reopened") controller.Windows[100] = 2;
+            if (count != 2) return;
+            controller.Windows.Remove(100);
+            switch (scenario)
+            {
+                case "natural":
+                    foreach (var pid in new[] { 100, 101, 102, 103 }) inventory.Remove(pid);
+                    break;
+                case "helper": inventory.Remove(100); break;
+                case "replacement": inventory.Add(initial[0] with { ProcessId = 901 }); break;
+                case "reused-pid":
+                    inventory.Remove(100);
+                    inventory.Add(initial[0] with { StartedUtc = now.AddSeconds(1) });
+                    break;
+                case "late-window":
+                    inventory.Add(initial[1] with { ProcessId = 901 });
+                    controller.Windows[901] = 2;
+                    break;
+                case "late-helper":
+                    inventory.Add(initial[1] with { ProcessId = 901 });
+                    controller.ElectronHelpers.Add(901);
+                    break;
+                case "separate-server":
+                    inventory.Add(initial[2] with { ParentProcessId = 20, ProcessId = 902 });
+                    break;
+            }
+        };
+        IRotationProcessService service = new WindowsCodexProcessService(inventory, controller,
+            new RecordingCodexAppLauncher(), TimeSpan.FromMilliseconds(18), TimeSpan.FromMilliseconds(2),
+            exitQuietPeriod: TimeSpan.FromMilliseconds(10));
+        var success = scenario is "tray" or "helper" or "late-helper" or "natural";
+        Assert.Equal(success, await service.TryCloseForRotationAsync(new(100, now), TimeSpan.FromSeconds(2), default));
+        Assert.DoesNotContain(controller.Operations, op => op.StartsWith("kill:"));
+        if (scenario is "missing-window" or "second-root" or "no-identity") Assert.Empty(controller.Operations);
+        else Assert.Equal("close:100", controller.Operations[0]);
+        if (!success || scenario == "natural") Assert.DoesNotContain(controller.Operations, op => op.StartsWith("reclaim:"));
+        if (scenario == "tray") Assert.Equal(new[] { "close:100", "reclaim:100", "reclaim:101", "reclaim:102", "reclaim:103" },
+            controller.Operations);
+        if (scenario == "late-helper") Assert.Contains("reclaim:901", controller.Operations);
+        var survivors = inventory.Capture();
+        Assert.Contains(survivors, p => p.ProcessId == 800);
+        if (success) Assert.Empty(CodexProcessLocator.FindStoreCodexProcesses(survivors));
     }
 
     [Fact]
@@ -636,7 +710,10 @@ public sealed class CodexProcessServiceTests
             OnCheckElectronRole?.Invoke(process.ProcessId);
             return ElectronHelpers.Contains(process.ProcessId);
         }
-        public IDisposable HoldProcessIdentity(ProcessInventoryEntry process) => new MemoryStream();
+        public bool RefuseClose { get; init; }
+        public HashSet<int> NoIdentity { get; } = [];
+        public IDisposable? HoldProcessIdentity(ProcessInventoryEntry process) =>
+            NoIdentity.Contains(process.ProcessId) ? null : new MemoryStream();
         public HashSet<int> WrongTaskbarIdentity { get; } = [];
         public bool HasStoreTaskbarIdentity(ProcessInventoryEntry process, nint window) =>
             !WrongTaskbarIdentity.Contains(process.ProcessId);
@@ -648,7 +725,7 @@ public sealed class CodexProcessServiceTests
         public bool TryCloseMainWindow(ProcessInventoryEntry process)
         {
             Operations.Add($"close:{process.ProcessId}");
-            return true;
+            return !RefuseClose;
         }
 
         public void KillHeadlessProcess(ProcessInventoryEntry process, bool requireSuspended)

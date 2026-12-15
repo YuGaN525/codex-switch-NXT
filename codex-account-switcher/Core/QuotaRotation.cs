@@ -175,7 +175,11 @@ internal sealed class QuotaRotation
                 return;
             }
             var cooldown = RotationPolicy.Key(home) + ".after";
-            if (long.TryParse(db.GetSetting(cooldown), out var until) && now.ToUnixTimeSeconds() < until) return;
+            if (long.TryParse(db.GetSetting(cooldown), out var until) && now.ToUnixTimeSeconds() < until)
+            {
+                DiagnosticLogWorker.Record(db, OperationEvent.RotationRetry, OperationResult.Partial);
+                return;
+            }
 
             if (running)
             {
@@ -190,7 +194,10 @@ internal sealed class QuotaRotation
             token.ThrowIfCancellationRequested();
             if (DateTimeOffset.UtcNow >= plan.ValidUntil) return;
             // Persist before the attempt so a failed write or restart cannot cause a loop.
-            db.SetSetting(cooldown, now.AddMinutes(10).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
+            // A normal pool refresh takes just over a minute. A failed attempt
+            // can retry on that next fresh reading. Keep the legacy exit policy.
+            var retryAt = DateTimeOffset.UtcNow.AddMinutes(policy.Legacy ? 10 : 1);
+            db.SetSetting(cooldown, retryAt.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
             var result = await switcher.SwitchToAsync(plan.Target, token, null, plan);
             DiagnosticLogWorker.Record(db, OperationEvent.RotationSwitch,
                 result.Success ? OperationResult.Success : OperationResult.Failed);

@@ -395,6 +395,10 @@
     "disabled": "Activity logging is disabled in storage settings.",
     "profileSwitch": "Profile switch",
     "rotationCheck": "Rotation quota check",
+    "rotationWindow": "Rotation stopped because the window or process identity changed",
+    "rotationTimeout": "Timed out waiting for Codex to exit during rotation",
+    "rotationBackground": "Closed verified Codex processes that remained in the background",
+    "rotationRetry": "Waiting to retry rotation with fresh usage data",
     "rotationNoTarget": "No eligible rotation target",
     "rotationDeferred": "Rotation waiting for a verifiable window and chat state",
     "rotationSwitch": "Automatic profile rotation",
@@ -484,7 +488,7 @@
   "preferences": {
     "rotation": "Profile rotation",
     "rotationRule": "Switch automatically based on remaining quota",
-    "rotationHelp": "Subscribed profiles rotate in the selected order. A closed Codex stays closed. Running tasks defer rotation unless recovery is enabled below.",
+    "rotationHelp": "Subscribed profiles rotate in the selected order. A closed Codex stays closed. Running tasks defer rotation unless recovery is enabled below. If the closed window leaves Codex running, NXT stops the verified original instance.",
     "rotationContinue": "Resume interrupted chats after rotation",
     "rotationContinueHelp": "Allow Codex to restart during active tasks. NXT sends a single continuation request under the new account for each chat interrupted by this rotation. Only use accounts authorized to access the original context. Rotation waits for pending approvals, input or unknown states.",
     "rotationPool": "Rotation pool · {{count}} selected",
@@ -612,8 +616,8 @@
     "snooze": "Snooze",
     "welcome": "Welcome to codex-switch-NXT",
     "changes": "New in codex-switch-NXT {{version}}",
-    "intro": "Enable recovery in Settings → Chats → Profile rotation. Only tasks interrupted by rotation are resumed. Check the activity log for rotation and recovery results.",
-    "highlights": "Enable recovery in Settings → Chats → Profile rotation. Only tasks interrupted by rotation are resumed. Check the activity log for rotation and recovery results."
+    "intro": "Fixed rotation when closing the window leaves Codex running in the background. NXT verifies and stops the original instance and checks again after about a minute if rotation fails.",
+    "highlights": "Fixed rotation when closing the window leaves Codex running in the background. NXT verifies and stops the original instance and checks again after about a minute if rotation fails."
   },
   "backendTransport": {
     "disposed": "Desktop backend is disposed.",
@@ -765,7 +769,7 @@
     "welcome": "Welcome to codex-switch-NXT",
     "upgrade": "Update codex-switch-NXT",
     "about": "Quit Svichka from the tray first. Both apps share local profiles. Use a separate installation folder.",
-    "changes": "Enable recovery in Settings → Chats → Profile rotation. Only tasks interrupted by rotation are resumed. Check the activity log for rotation and recovery results.",
+    "changes": "Fixed rotation when closing the window leaves Codex running in the background. NXT verifies and stops the original instance and checks again after about a minute if rotation fails.",
     "shortcuts": "Choose shortcuts",
     "desktop": "On the desktop",
     "startMenu": "In the Start menu",

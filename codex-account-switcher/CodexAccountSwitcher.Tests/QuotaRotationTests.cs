@@ -196,6 +196,7 @@ public sealed class QuotaRotationTests
     [InlineData("threshold-active")]
     [InlineData("threshold-busy-then-idle")]
     [InlineData("threshold-refused")]
+    [InlineData("threshold-retry")]
     [InlineData("threshold-rollback")]
     [InlineData("threshold-changed-marker")]
     [InlineData("threshold-equal-target")]
@@ -352,7 +353,7 @@ public sealed class QuotaRotationTests
                 handler.Left = 15;
                 processes.Running = scenario is not ("threshold-closed" or "threshold-manual-refresh");
                 chats.Idle = scenario is not ("threshold-active" or "threshold-busy-then-idle");
-                processes.Refuse = scenario == "threshold-refused";
+                processes.Refuse = scenario is "threshold-refused" or "threshold-retry";
                 processes.FailLaunchOnce = scenario == "threshold-rollback";
                 if (scenario == "threshold-new-window") chats.OnRead = () => processes.Generation++;
                 if (scenario == "threshold-equal-target") handler.TargetLeft = 15;
@@ -369,12 +370,32 @@ public sealed class QuotaRotationTests
                     chats.Idle = true;
                     await Poll();
                 }
-                var changed = scenario is "threshold-closed" or "threshold-idle" or "threshold-busy-then-idle" or "threshold-manual-refresh";
+                if (scenario == "threshold-retry")
+                {
+                    var cooldownKey = RotationPolicy.Key(layout.CodexHome) + ".after";
+                    var after = long.Parse(database.GetSetting(cooldownKey)!);
+                    Assert.InRange(after - DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 50L, 60L);
+                    processes.Refuse = false;
+                    await Poll();
+                    Assert.Equal(a, service.ReadActiveProfile());
+                    Assert.Equal(1, processes.Commands);
+                    Assert.Contains(database.ListLogs(), row => row.Event == "rotation.retry");
+                    database.SetSetting(cooldownKey, DateTimeOffset.UtcNow.AddSeconds(-1).ToUnixTimeSeconds().ToString());
+                    handler.TargetLeft = 15;
+                    await Poll();
+                    Assert.Equal(a, service.ReadActiveProfile());
+                    Assert.Equal(1, processes.Commands);
+                    handler.TargetLeft = 16;
+                    await Poll();
+                    Assert.Equal("", database.GetSetting(cooldownKey));
+                }
+                var changed = scenario is "threshold-closed" or "threshold-idle" or "threshold-busy-then-idle"
+                    or "threshold-manual-refresh" or "threshold-retry";
                 Assert.Equal(changed ? b : a, service.ReadActiveProfile());
                 Assert.Equal(Login(changed ? "beta" : "alpha"), File.ReadAllBytes(layout.AuthJsonPath));
                 Assert.Equal(scenario switch
                 {
-                    "threshold-refused" => 1, "threshold-rollback" => 3,
+                    "threshold-refused" => 1, "threshold-rollback" or "threshold-retry" => 3,
                     "threshold-idle" or "threshold-busy-then-idle" => 2, _ => 0
                 }, processes.Commands);
                 Assert.Equal(scenario is not ("threshold-closed" or "threshold-manual-refresh"), processes.Running);

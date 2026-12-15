@@ -98,36 +98,56 @@ public sealed class WindowsCodexProcessService : ICodexProcessService, IRotation
     CodexDesktopInstance? IRotationProcessService.FindRotationDesktop() =>
         WindowsCodexDesktopProbe.FindOpenProcess(requireUnique: true);
 
-    // Background rotation may ask the verified window to close once. Never
-    // escalate to the manual switcher's process termination path on timeout.
+    // Closing the window can leave the original desktop running in the tray.
+    // Pin the exact generation before WM_CLOSE and reuse the manual exit loop,
+    // with stricter ownership and window checks for an unattended switch.
     async Task<bool> IRotationProcessService.TryCloseForRotationAsync(CodexDesktopInstance desktop,
         TimeSpan timeout, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var roots = CodexProcessLocator.FindTopLevelStoreCodexProcesses(_inventory.Capture());
+        var initial = _inventory.Capture();
+        var roots = CodexProcessLocator.FindTopLevelStoreCodexProcesses(initial);
         if (roots.Count != 1 || !CodexProcessLocator.IsDesktopProcess(roots[0]) ||
             roots[0].ProcessId != desktop.ProcessId || roots[0].StartedUtc != desktop.StartedUtc ||
-            !_controller.TryCloseMainWindow(roots[0])) return false;
-        var timer = Stopwatch.StartNew();
-        TimeSpan? emptySince = null;
-        while (timer.Elapsed < timeout)
+            _controller.FindDesktopWindow(roots[0], true, false) == 0 ||
+            initial.Any(p => p != roots[0] && HasWindow(p)))
+            return RotationBlocked(OperationEvent.RotationWindow);
+
+        try
         {
-            if (CodexProcessLocator.FindStoreCodexProcesses(_inventory.Capture()).Count == 0)
-            {
-                emptySince ??= timer.Elapsed;
-                if (timer.Elapsed - emptySince.Value >= _exitQuietPeriod) return true;
-            }
-            else if (emptySince != null) return false;
-            await DelayPollAsync(token);
+            await StopGenerationAsync(initial, timeout, token, roots[0]);
+            return true;
         }
+        catch (CodexUnverifiedWindowException)
+        {
+            return RotationBlocked(OperationEvent.RotationWindow);
+        }
+        catch (TimeoutException)
+        {
+            RotationBlocked(OperationEvent.RotationTimeout);
+            // The switch transaction can reopen a hidden window with the old
+            // sign-in. Do not activate another desktop if a window is visible.
+            if (_inventory.Capture().Any(HasWindow)) return false;
+            throw;
+        }
+    }
+
+    private bool RotationBlocked(OperationEvent reason)
+    {
+        if (_logDatabase != null) DiagnosticLogWorker.Record(_logDatabase, reason, OperationResult.Partial);
         return false;
     }
 
     public async Task StopCodexAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        await StopGenerationAsync(_inventory.Capture(), timeout, cancellationToken, null);
+    }
+
+    private async Task StopGenerationAsync(IReadOnlyList<ProcessInventoryEntry> initial, TimeSpan timeout,
+        CancellationToken cancellationToken, ProcessInventoryEntry? rotationRoot)
+    {
         var timer = Stopwatch.StartNew();
-        var initial = _inventory.Capture();
         // Holding the identity prevents a vanished parent's PID from being
         // recycled while Windows still reports that PID on its children.
         var owned = new Dictionary<ProcessInventoryEntry, IDisposable?>();
@@ -136,15 +156,21 @@ public sealed class WindowsCodexProcessService : ICodexProcessService, IRotation
             foreach (var process in CodexProcessLocator.FindStoreCodexProcesses(initial)
                 .Where(p => CodexProcessLocator.IsStoreCodexExecutablePath(p.ExecutablePath)))
                 owned.Add(process, _controller.HoldProcessIdentity(process));
-            await StopOwnedProcessesAsync(initial, owned, timer, timeout, cancellationToken);
-            LogStop("closed", OperationResult.Success, timer);
+            if (rotationRoot != null)
+            {
+                var tree = DescendantsIncludingRoot(rotationRoot, initial).ToHashSet();
+                if (owned[rotationRoot] == null || owned.Keys.Any(p => !tree.Contains(p) ||
+                    !SamePackageGeneration(rotationRoot, p))) throw new CodexUnverifiedWindowException();
+            }
+            await StopOwnedProcessesAsync(initial, owned, timer, timeout, cancellationToken, rotationRoot);
+            if (rotationRoot == null) LogStop("closed", OperationResult.Success, timer);
         }
-        catch (CodexUnverifiedWindowException)
+        catch (CodexUnverifiedWindowException) when (rotationRoot == null)
         {
             LogStop("unverified_process", OperationResult.Failed, timer);
             throw;
         }
-        catch (TimeoutException)
+        catch (TimeoutException) when (rotationRoot == null)
         {
             LogStop("timeout", OperationResult.Failed, timer);
             throw;
@@ -155,19 +181,29 @@ public sealed class WindowsCodexProcessService : ICodexProcessService, IRotation
         }
     }
 
+    private static bool SamePackageGeneration(ProcessInventoryEntry root, ProcessInventoryEntry process) =>
+        process.StartedUtc is { } started && started >= root.StartedUtc &&
+        process.ExecutablePath!.StartsWith(Path.GetDirectoryName(root.ExecutablePath!) + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase);
+
     private async Task StopOwnedProcessesAsync(IReadOnlyList<ProcessInventoryEntry> initial,
-        Dictionary<ProcessInventoryEntry, IDisposable?> owned, Stopwatch timer, TimeSpan timeout, CancellationToken cancellationToken)
+        Dictionary<ProcessInventoryEntry, IDisposable?> owned, Stopwatch timer, TimeSpan timeout,
+        CancellationToken cancellationToken, ProcessInventoryEntry? rotationRoot)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var requestedClose = false;
         foreach (var root in CodexProcessLocator.FindStoreCodexRoots(initial))
             requestedClose |= _controller.TryCloseMainWindow(root);
 
-        if (requestedClose && _gracefulCloseDelay > TimeSpan.Zero)
+        if (rotationRoot != null && !requestedClose) throw new CodexUnverifiedWindowException();
+        if (rotationRoot == null && requestedClose && _gracefulCloseDelay > TimeSpan.Zero)
             await Task.Delay(_gracefulCloseDelay < timeout ? _gracefulCloseDelay : timeout, cancellationToken);
 
         var lateDesktops = new HashSet<ProcessInventoryEntry>();
         var lastStopRequest = new Dictionary<ProcessInventoryEntry, TimeSpan>();
         TimeSpan? emptySince = null;
+        TimeSpan? hiddenSince = null;
+        var reclaimed = false;
         while (timer.Elapsed < timeout)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -179,10 +215,32 @@ public sealed class WindowsCodexProcessService : ICodexProcessService, IRotation
                 emptySince ??= timer.Elapsed;
                 // Parent/child exits are separate. Wait for the whole package to
                 // stay gone before editing the shared files or asking Windows to launch it.
-                if (timer.Elapsed - emptySince.Value >= _exitQuietPeriod) return;
+                if (timer.Elapsed - emptySince.Value >= _exitQuietPeriod)
+                {
+                    if (reclaimed && _logDatabase != null)
+                        DiagnosticLogWorker.Record(_logDatabase, OperationEvent.RotationBackground, OperationResult.Success);
+                    return;
+                }
             }
             else
             {
+                if (rotationRoot != null)
+                {
+                    if (emptySince != null || remaining.Any(p => !SamePackageGeneration(rotationRoot, p) ||
+                        p != rotationRoot && HasWindow(p))) throw new CodexUnverifiedWindowException();
+                    if (HasWindow(rotationRoot))
+                    {
+                        if (hiddenSince != null) throw new CodexUnverifiedWindowException();
+                        await DelayPollAsync(cancellationToken);
+                        continue;
+                    }
+                    hiddenSince ??= timer.Elapsed;
+                    if (timer.Elapsed < _gracefulCloseDelay || timer.Elapsed - hiddenSince.Value < _exitQuietPeriod)
+                    {
+                        await DelayPollAsync(cancellationToken);
+                        continue;
+                    }
+                }
                 emptySince = null;
                 // Electron also uses the desktop executable for renderers and
                 // utility processes. Its late, windowless children can still
@@ -209,14 +267,28 @@ public sealed class WindowsCodexProcessService : ICodexProcessService, IRotation
                 }
                 if (remaining.Any(p => lateDesktops.Contains(p) && HasWindow(p)))
                     throw new CodexUnverifiedWindowException();
+                if (rotationRoot != null)
+                {
+                    // Do not touch children if the main window has reappeared
+                    // or the original root could not be stopped. Let descendants
+                    // exit with the root before checking the surviving identities.
+                    if (remaining.Any(p => owned[p] == null || HasWindow(p)))
+                        throw new CodexUnverifiedWindowException();
+                    if (remaining.Contains(rotationRoot)) remaining = [rotationRoot];
+                }
                 foreach (var process in remaining)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (lastStopRequest.TryGetValue(process, out var lastRequest) &&
                         timer.Elapsed - lastRequest < StopRetryInterval) continue;
                     lastStopRequest[process] = timer.Elapsed;
                     try
                     {
-                        if (lateDesktops.Contains(process)) _controller.KillHeadlessProcess(process, requireSuspended: false);
+                        if (rotationRoot != null || lateDesktops.Contains(process))
+                        {
+                            _controller.KillHeadlessProcess(process, requireSuspended: false);
+                            reclaimed |= rotationRoot != null;
+                        }
                         else _controller.KillProcess(process);
                     }
                     catch (Exception ex) when (ex is Win32Exception or InvalidOperationException) { }
